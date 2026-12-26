@@ -1,10 +1,10 @@
 pkgname=pulsedesk
-pkgver=1.0.4
+pkgver=1.0.5
 pkgrel=1
 pkgdesc='GTK task manager for Linux'
 arch=('any')
 url='https://github.com/canek565/PulseDesk'
-depends=('python-gobject' 'python-cairo' 'gtk3')
+depends=('python-gobject' 'python-cairo' 'gtk3' 'iproute2')
 package() {
     cd "$startdir"
     DESTDIR="$pkgdir" sh install.sh

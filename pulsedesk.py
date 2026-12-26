@@ -149,7 +149,7 @@ class Window(G.ApplicationWindow):
         anim.set_active(True)
         anim.connect('toggled',lambda b:self.stack.set_transition_duration(240 if b.get_active() else 0))
         self.pages[7].add(anim)
-        self.pages[7].add(G.Label(label='PulseDesk 1.0.4  ·  Обновление раз в секунду',xalign=0))
+        self.pages[7].add(G.Label(label='PulseDesk 1.0.5  ·  Обновление раз в секунду',xalign=0))
         self.startup=[]
         import tray
         tray.register(self,ID)
@@ -180,20 +180,20 @@ class Window(G.ApplicationWindow):
         if 'steam' in self.icons:
             self.icons['steamwebhelper']=self.icons['steam']
         self.fallback=Gio.ThemedIcon.new('application-x-executable')
-        self.model=G.TreeStore(str,int,str,float,float,str,int,str,Gio.Icon)
+        self.model=G.TreeStore(str,int,str,float,float,str,int,str,float,float,Gio.Icon)
         v=G.TreeView(model=self.model)
-        self.groups=[self.model.append(None,[title,0,'',0.,0.,'',0,'',None]) for title in ['Приложения','Фоновые процессы']]
+        self.groups=[self.model.append(None,[title,0,'',0.,0.,'',0,'',-1.,-1.,None]) for title in ['Приложения','Фоновые процессы']]
         self.buckets={}
-        for i,title in [(0,'Имя'),(5,'Состояние'),(3,'ЦП'),(4,'Память'),(1,'PID')]:
+        for i,title in [(0,'Имя'),(5,'Состояние'),(3,'ЦП'),(4,'Память'),(8,'Диск'),(9,'Сеть'),(1,'PID'),(2,'Пользователь')]:
             col=G.TreeViewColumn(title)
-            col.set_expand(i==0)
+            col.set_expand(i in (0,3,4,8,9,2))
             col.set_resizable(True)
             col.set_min_width(165 if i==0 else 92)
             if i==0:
                 pic=G.CellRendererPixbuf(xpad=5)
                 col.pack_start(pic,False)
-                col.add_attribute(pic,'gicon',8)
-            r=G.CellRendererText(ypad=6,xpad=8,xalign=1 if i in (3,4,1) else 0)
+                col.add_attribute(pic,'gicon',10)
+            r=G.CellRendererText(ypad=6,xpad=8,xalign=1 if i in (3,4,1,8,9) else 0)
             if i==0:r.set_property('ellipsize',3)
             col.pack_start(r,True)
             col.set_cell_data_func(r,self.cell,i)
@@ -212,10 +212,13 @@ class Window(G.ApplicationWindow):
         if (group and i) or (i==1 and not row[1]):text=''
         elif i==3:text=f'{val:.1f} %'
         elif i==4:text=f'{val:.1f} МБ'
+        elif i in (8,9):
+            unit='МБ/с' if i==8 else 'Мбит/с'
+            text='—' if val<0 else ('<0.01' if 0<val<.01 else f'{val:.2f}')+' '+unit
         r.set_property('text',text)
         r.set_property('foreground','#3486cc' if group else None)
-        if not group and i in (3,4):
-            power=min(1,val/(15 if i==3 else 1000))
+        if not group and i in (3,4,8,9) and val>=0:
+            power=min(1,val/{3:15,4:1000,8:25,9:50}[i])
             dark=self.settings.get_property('gtk-application-prefer-dark-theme') or 'dark' in self.settings.get_property('gtk-theme-name').lower()
             r.set_property('cell-background',('#%02x4918'%int(82+power*75)) if dark else '#ff%02x%02x'%(int(245-power*32),int(199-power*112)))
         else:r.set_property('cell-background-set',False)
@@ -230,8 +233,8 @@ class Window(G.ApplicationWindow):
             m.remove(parent)
         counts=[0,0]
         def update(it,row):
-            if list(m[it])[:8]!=row:
-                m.set(it,list(range(8)),row)
+            if list(m[it])[:10]!=row:
+                m.set(it,list(range(10)),row)
         for ident,children in grouped.items():
             name,user=ident
             icon=self.icons.get(name.lower())
@@ -243,6 +246,9 @@ class Window(G.ApplicationWindow):
                 cpu=sum(r[3] for r in children.values())
                 rss=sum(r[4] for r in children.values())
                 row=[f'{name} ({len(children)})',0,user,cpu,rss,'',0,'']
+                for idx in (8,9):
+                    values=[r[idx] for r in children.values() if r[idx]>=0]
+                    row.append(sum(values) if values else -1.)
             if ident not in self.buckets:
                 self.buckets[ident]=(m.append(self.groups[category],row+[icon]),{})
             parent,items=self.buckets[ident]
@@ -316,7 +322,7 @@ class Window(G.ApplicationWindow):
         self.side.show_all()
 
     def devices(self,d,old,dt):
-        disks,gpus=d[11:]
+        disks,gpus=d[11:13]
         keys=list(disks)+list(gpus)
         if keys!=self.keys:
             self.history=self.history[:4]+[deque([0]*60,maxlen=60) for _ in keys]
@@ -437,6 +443,9 @@ class Window(G.ApplicationWindow):
         procview=self.tables[0][0]
         procview.get_column(2).set_title(f'{cpu:.0f}%\nЦП')
         procview.get_column(3).set_title(f'{ram:.0f}%\nПамять')
+        procview.get_column(4).set_title(f'{rates[1]*1.048576:.1f} МБ/с\nДиск')
+        procview.get_column(5).set_title(f'{rates[0]*8.388608:.1f} Мбит/с\nСеть')
+        speeds=monitor.throughput(d[13],old[13] if self.prev else {},dt)
         last={(r[1],r[7]):r[3] for r in old[7]}
         users=defaultdict(lambda:[0,0.,0.])
         rows=[]
@@ -451,7 +460,7 @@ class Window(G.ApplicationWindow):
             u[2]+=rss
             if not flat and pid==os.getpid():name="PulseDesk"
             rows.append([name,pid,user,round(load,2),round(rss,1),dict(R='Работает',S='Ожидание',T='Пауза',Z='Зомби',I='Простой',D='Ввод-вывод').get(state,state),nice,start])
-        self.data={0:rows,2:[[k,round(v,2)] for k,v in self.totals.items()],3:self.startup,5:rows,4:[[k,n,round(c,2),round(m,1)] for k,(n,c,m) in users.items()],6:[[r[0],r[2],r[3]] for r in services if len(r)>=4]}
+        self.data={0:[r+speeds[f"{r[1]}:{r[7]}"] for r in rows],2:[[k,round(v,2)] for k,v in self.totals.items()],3:self.startup,5:rows,4:[[k,n,round(c,2),round(m,1)] for k,(n,c,m) in users.items()],6:[[r[0],r[2],r[3]] for r in services if len(r)>=4]}
         self.prev=d
         self.refresh()
         self.status.set_text(f'{len(rows)} процессов    •    Доступно {d[4]/1048576:.1f} из {d[3]/1048576:.1f} ГиБ')

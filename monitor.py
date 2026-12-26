@@ -1,3 +1,4 @@
+import re
 import os, pwd, time, json, sys, subprocess, signal
 from pathlib import Path
 
@@ -46,6 +47,32 @@ def graphics():
         result[addr]=[name,value,unit,details]
     return result
 
+def tcp_counters():
+    try:
+        raw=subprocess.check_output(['ss','-HtinpeO'],timeout=2,stderr=subprocess.DEVNULL,text=True,errors='replace')
+    except (OSError,subprocess.SubprocessError):
+        return None
+    result={}
+    for line in raw.splitlines():
+        owner=re.search(r'pid=(\d+)',line)
+        inode=re.search(r'\bino:(\d+)',line)
+        if owner and inode:
+            count=sum(int(x) for x in re.findall(r'\bbytes_(?:sent|received):(\d+)',line))
+            result.setdefault(owner[1],{})[inode[1]]=count
+    return result
+
+def throughput(current,previous,seconds):
+    rates={}
+    for key,(disk,sockets) in current.items():
+        before,old=previous.get(key,(None,None))
+        readwrite=network=-1.
+        if disk is not None and before is not None:
+            readwrite=max(0,disk-before)/seconds/1e6
+        if sockets is not None and old is not None:
+            network=sum(max(0,n-old.get(k,0)) for k,n in sockets.items())*8/seconds/1e6
+        rates[key]=[readwrite,network]
+    return rates
+
 def sample():
     cpu=list(map(int,read('/proc/stat').splitlines()[0].split()[1:9]))
     mem={k:int(v.split()[0]) for k,v in (line.split(':') for line in read('/proc/meminfo').splitlines())}
@@ -79,6 +106,8 @@ def sample():
             for i in range(2): disk[i]+=int(cols[5+i*4])*512
     rows=[]
     threads=0
+    counters={}
+    tcp=tcp_counters()
     for p in Path('/proc').iterdir():
         if not p.name.isdigit(): continue
         try:
@@ -87,6 +116,10 @@ def sample():
             uid=p.stat().st_uid
             try: user=pwd.getpwuid(uid).pw_name
             except KeyError: user=str(uid)
+            io=field(p/'io')
+            disk_bytes=sum(int(v) for v in re.findall(r'^(?:read_bytes|write_bytes): +(\d+)',io,re.M)) if io else None
+            sockets=None if tcp is None else tcp.get(p.name,{} if uid==os.getuid() else None)
+            counters[p.name+':'+s[19]]=[disk_bytes,sockets]
             threads+=int(s[17])
             rows.append([name.split('(',1)[1],int(p.name),user,int(s[11])+int(s[12]),int(s[21])*os.sysconf('SC_PAGE_SIZE')/1048576,s[0],int(s[16]),s[19]])
         except (OSError,ValueError,IndexError): pass
@@ -94,7 +127,7 @@ def sample():
     model=next((v.strip() for k,v in fields if k.strip()=='model name'),'CPU')
     speeds=[float(v) for k,v in fields if k.strip()=='cpu MHz']
     info=[model,sum(speeds)/max(1,len(speeds))/1000,os.cpu_count(),threads,int(float(read('/proc/uptime').split()[0]))]
-    return [time.monotonic(),sum(cpu),sum(cpu[3:5]),mem['MemTotal'],mem['MemAvailable'],net,disk,rows,os.getpid(),os.sysconf('SC_CLK_TCK'),info,disks,graphics()]
+    return [time.monotonic(),sum(cpu),sum(cpu[3:5]),mem['MemTotal'],mem['MemAvailable'],net,disk,rows,os.getpid(),os.sysconf('SC_CLK_TCK'),info,disks,graphics(),counters]
 
 def control(pid,start,action):
     if pid<=1 or pid==os.getpid(): raise ValueError('Защищённый процесс')
