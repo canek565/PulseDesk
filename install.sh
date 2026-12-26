@@ -2,7 +2,7 @@
 set -eu
 id=io.github.canek565.PulseDesk
 root=${DESTDIR:-}${PREFIX:-/usr}
-for file in pulsedesk monitor tray; do
+for file in pulsedesk monitor tray languages; do
  install -Dm644 "$file.py" "$root/share/pulsedesk/$file.py"
 done
 install -Dm644 "$id.svg" "$root/share/icons/hicolor/scalable/apps/$id.svg"

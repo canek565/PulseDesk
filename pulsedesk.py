@@ -4,7 +4,8 @@ from pathlib import Path
 from collections import deque, defaultdict
 gi.require_version('Gtk','3.0')
 from gi.repository import Gtk as G, GLib, Gdk
-import monitor
+import monitor, languages
+from languages import tr
 
 ID='io.github.canek565.PulseDesk'
 GLib.set_prgname(ID)
@@ -134,15 +135,24 @@ class Window(G.ApplicationWindow):
         for idx,actions in [(0,[('Приостановить','STOP'),('Продолжить','CONT'),('Снизить приоритет','nice'),('Завершить','TERM'),('Принудительно','KILL')]),(6,[('Запустить','start'),('Остановить','stop'),('Перезапустить','restart')])]:
             bar=box()
             for label,op in actions:
-                bar.add(button(label,lambda a=op,l=label:self.action(a,l)))
+                bar.add(button(label,lambda a=op,l=label:self.action(a,tr(l))))
             self.pages[idx].add(bar)
         self.performance()
-        theme=G.ComboBoxText()
-        for t in ['Системная тема','Светлая тема','Тёмная тема']: theme.append_text(t)
+        self.language=G.ComboBoxText()
+        for lang in languages.languages:self.language.append_text(lang)
+        self.language.set_active(languages.current)
+        self.pages[7].add(G.Label(label='Язык',xalign=0))
+        self.pages[7].add(self.language)
+        self.pages[7].add(G.Label(label='Оформление',xalign=0))
+        self.palette=G.CssProvider()
+        G.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),self.palette,810)
+        theme=self.theme_box=G.ComboBoxText()
+        self.themes=['Системная тема','Светлая тема','Тёмная тема','Океан','Лес','Слива','Графит']
+        for t in self.themes:theme.append_text(t)
         self.settings=G.Settings.get_default()
         self.original=[self.settings.get_property(k) for k in ['gtk-theme-name','gtk-application-prefer-dark-theme']]
         theme.connect('changed',self.theme)
-        theme.set_active(int(self.config.read_text()) if self.config.exists() and self.config.read_text() in ('0','1','2') else 0)
+        theme.set_active(int(self.config.read_text()) if self.config.exists() and self.config.read_text() in tuple('0123456') else 0)
         self.pages[7].add(theme)
         self.pause=G.CheckButton(label='Приостановить мониторинг')
         self.pages[7].add(self.pause)
@@ -150,10 +160,26 @@ class Window(G.ApplicationWindow):
         anim.set_active(True)
         anim.connect('toggled',lambda b:self.stack.set_transition_duration(240 if b.get_active() else 0))
         self.pages[7].add(anim)
-        self.pages[7].add(G.Label(label='PulseDesk 1.0.7  ·  Обновление раз в секунду',xalign=0))
+        self.pages[7].add(G.Label(label='PulseDesk 1.0.8  ·  Обновление раз в секунду',xalign=0))
         self.startup=[]
         import tray
         tray.register(self,ID)
+        self.bindings=[]
+        def collect(widget):
+            if isinstance(widget,G.ComboBox):return
+            if isinstance(widget,G.Label):
+                self.bindings.append((widget.set_text,widget.get_text()))
+            if isinstance(widget,G.TreeView):
+                for col in widget.get_columns():self.bindings.append((col.set_title,col.get_title()))
+            if isinstance(widget,G.RadioButton) and widget.get_tooltip_text():
+                self.bindings.append((widget.set_tooltip_text,widget.get_tooltip_text()))
+            if isinstance(widget,G.Container):
+                for child in widget.get_children():collect(child)
+        collect(root)
+        collect(header)
+        self.bindings.extend([(self.set_title,self.get_title()),(self.search.set_placeholder_text,self.search.get_placeholder_text())])
+        self.change_language(self.language)
+        self.language.connect('changed',self.change_language)
         self.show_all()
         self.stats.hide()
         GLib.timeout_add(1000,self.tick)
@@ -185,7 +211,7 @@ class Window(G.ApplicationWindow):
         self.fallback=Gio.ThemedIcon.new('application-x-executable')
         self.model=G.TreeStore(str,int,str,float,float,str,int,str,float,float,Gio.Icon)
         v=G.TreeView(model=self.model)
-        self.groups=[self.model.append(None,[title,0,'',0.,0.,'',0,'',-1.,-1.,None]) for title in ['Приложения','Фоновые процессы']]
+        self.groups=[self.model.append(None,[title,0,'',0.,0.,'',0,'',-1.,-1.,None]) for title in [tr('Приложения'),tr('Фоновые процессы')]]
         self.buckets={}
         for i,title in [(0,'Имя'),(5,'Состояние'),(3,'ЦП'),(4,'Память'),(8,'Диск'),(9,'Сеть'),(1,'PID'),(2,'Пользователь')]:
             col=G.TreeViewColumn(title)
@@ -214,9 +240,9 @@ class Window(G.ApplicationWindow):
         text=str(val)
         if (group and i) or (i==1 and not row[1]):text=''
         elif i==3:text=f'{val:.1f} %'
-        elif i==4:text=f'{val:.1f} МБ'
+        elif i==4:text=tr(f'{val:.1f} МБ')
         elif i in (8,9):
-            unit='МБ/с' if i==8 else 'Мбит/с'
+            unit=tr('МБ/с') if i==8 else tr('Мбит/с')
             text='—' if val<0 else ('<0.01' if 0<val<.01 else f'{val:.2f}')+' '+unit
         r.set_property('text',text)
         r.set_property('foreground','#3486cc' if group else None)
@@ -264,7 +290,7 @@ class Window(G.ApplicationWindow):
             for key,child in leaves.items():
                 if key in items:update(items[key],child)
                 else:items[key]=m.append(parent,child+[icon])
-        for i,title in enumerate(['Приложения','Фоновые процессы']):
+        for i,title in enumerate([tr('Приложения'),tr('Фоновые процессы')]):
             m.set_value(self.groups[i],0,f'{title} ({counts[i]})')
             if counts[i] and i not in getattr(self,'opened',set()):
                 v.expand_row(m.get_path(self.groups[i]),False)
@@ -335,13 +361,14 @@ class Window(G.ApplicationWindow):
         self.extra={}
         for j,(key,record) in enumerate(disks.items()):
             name,kind,size,rd,wr,ms,labels=record
+            labels=[tr(x) if x=='Системный диск' else x for x in labels]
             prev=old[11].get(key,record)
             busy=min(100,max(0,(ms-prev[5])/(10*dt)))
             speeds=[max(0,(record[n]-prev[n])/dt/2**20) for n in (3,4)]
-            info=f'Активное время   {busy:.1f} %       Ёмкость   {size:.1f} ГиБ\n\nЧтение   {speeds[0]:.2f} МиБ/с       Запись   {speeds[1]:.2f} МиБ/с'
-            self.extra[4+j]=(f'Диск {j} ({key})',name,busy,'%',info,kind,labels)
+            info=tr(f'Активное время   {busy:.1f} %       Ёмкость   {size:.1f} ГиБ\n\nЧтение   {speeds[0]:.2f} МиБ/с       Запись   {speeds[1]:.2f} МиБ/с')
+            self.extra[4+j]=(tr(f'Диск {j} ({key})'),name,busy,'%',info,kind,labels)
         for j,(key,(name,val,unit,info)) in enumerate(gpus.items()):
-            self.extra[4+len(disks)+j]=(f'ГП {j}',name,val,unit,info,name.replace('NVIDIA GeForce ','').replace('Intel UHD Graphics ','Intel UHD '),[])
+            self.extra[4+len(disks)+j]=(tr(f'ГП {j}'),name,val,tr(unit),tr(info),name.replace('NVIDIA GeForce ','').replace('Intel UHD Graphics ','Intel UHD '),[])
         for i,record in self.extra.items():self.history[i].append(record[2] or 0)
 
     def graph_icon(self,w,c):
@@ -365,43 +392,73 @@ class Window(G.ApplicationWindow):
         for i,label,chart in self.charts:
             if i>=4:
                 title,name,val,unit,info,short,labels=self.extra[i]
-                text=(f'{val:.1f} {unit}' if title.startswith('Диск') else f'{val:.0f} {unit}') if val is not None else 'нет данных'
+                text=(f'{val:.1f} {unit}' if title.startswith(tr('Диск')) else f'{val:.0f} {unit}') if val is not None else tr('нет данных')
                 caption='\n'.join(labels) or name
-                label.set_text(f'{title}\n{short}\n{text}' if unit!='%' or title.startswith('ГП') else f'{caption}\n{title}   {short}   {text}')
+                label.set_text(f'{title}\n{short}\n{text}' if unit!='%' or title.startswith(tr('ГП')) else f'{caption}\n{title}   {short}   {text}')
                 label.set_tooltip_text(name)
                 chart.queue_draw()
                 continue
             value=self.history[i][-1]
-            label.set_text(self.names[i]+'\n'+(f'{value:.0f} %' if i<2 else f'{value:.2f} МиБ/с')+(f'  {ghz:.2f} ГГц' if i==0 else ''))
+            label.set_text(self.names[i]+'\n'+(f'{value:.0f} %' if i<2 else tr(f'{value:.2f} МиБ/с'))+(tr(f'  {ghz:.2f} ГГц') if i==0 else ''))
             chart.queue_draw()
         i=self.metric
         if i>=4:
             title,name,val,unit,info,short,labels=self.extra[i]
-            if labels:info='Тома   '+', '.join(labels)+'\n'+info
+            if labels:info=tr('Тома   ')+', '.join(labels)+'\n'+info
             self.heading.set_text(title)
             self.modelname.set_text(name)
             self.modelname.set_tooltip_text(name)
-            self.scale.set_text(('Активное время' if title.startswith('Диск') else 'Загрузка ГП')+'   ·   0–100 %' if unit=='%' else f'Частота   ·   0–{max(1,max(self.history[i])):.0f} МГц')
-            self.details.set_text((f'{val:.1f} {unit}' if val is not None else 'Нет данных')+'\n'+info)
+            self.scale.set_text((tr('Активное время') if title.startswith(tr('Диск')) else tr('Загрузка ГП'))+'   ·   0–100 %' if unit=='%' else tr(f'Частота   ·   0–{max(1,max(self.history[i])):.0f} МГц'))
+            self.details.set_text((f'{val:.1f} {unit}' if val is not None else tr('Нет данных'))+'\n'+info)
             self.large.queue_draw()
             return
         self.modelname.set_tooltip_text(None)
         self.heading.set_text(self.names[i])
-        self.modelname.set_text([model,f'{d[3]/1048576:.1f} ГиБ','Все сетевые интерфейсы','Блочные устройства'][i])
-        self.scale.set_text('Использование, %                                     100%' if i<2 else f'МиБ/с     максимум шкалы {max(.01,max(self.history[i])):.2f}')
+        self.modelname.set_text([model,tr(f'{d[3]/1048576:.1f} ГиБ'),tr('Все сетевые интерфейсы'),tr('Блочные устройства')][i])
+        self.scale.set_text(tr('Использование, %                                     100%') if i<2 else tr(f'МиБ/с     максимум шкалы {max(.01,max(self.history[i])):.2f}'))
         self.large.queue_draw()
-        self.details.set_text([f'Использование      Скорость         Логических процессоров    {cores}\n{self.history[0][-1]:.1f} %                        {ghz:.2f} ГГц\n\nПроцессы    Потоки       Время работы\n{len(d[7])}                  {threads}             {up//86400}:{up//3600%24:02}:{up//60%60:02}:{up%60:02}',f'Используется   {(d[3]-d[4])/1048576:.2f} ГиБ           Доступно   {d[4]/1048576:.2f} ГиБ',f'Получено   {d[5][0]/2**30:.2f} ГиБ       Отправлено   {d[5][1]/2**30:.2f} ГиБ',f'Прочитано   {d[6][0]/2**30:.2f} ГиБ       Записано   {d[6][1]/2**30:.2f} ГиБ'][i])
+        self.details.set_text([tr(f'Использование      Скорость         Логических процессоров    {cores}\n{self.history[0][-1]:.1f} %                        {ghz:.2f} ГГц\n\nПроцессы    Потоки       Время работы\n{len(d[7])}                  {threads}             {up//86400}:{up//3600%24:02}:{up//60%60:02}:{up%60:02}'),tr(f'Используется   {(d[3]-d[4])/1048576:.2f} ГиБ           Доступно   {d[4]/1048576:.2f} ГиБ'),tr(f'Получено   {d[5][0]/2**30:.2f} ГиБ       Отправлено   {d[5][1]/2**30:.2f} ГиБ'),tr(f'Прочитано   {d[6][0]/2**30:.2f} ГиБ       Записано   {d[6][1]/2**30:.2f} ГиБ')][i])
 
     def collapse(self,nav):
         self.compact=not self.compact
         for b in nav.get_children():
             if isinstance(b,G.RadioButton):b.get_child().get_children()[1].set_visible(not self.compact)
 
+    def change_language(self,combo):
+        i=combo.get_active()
+        if i!=languages.current:
+            languages.config.parent.mkdir(exist_ok=True,parents=True)
+            languages.config.write_text(languages.codes[i])
+            languages.current=i
+        for setter,text in self.bindings:
+            if text:setter(tr(text))
+        for row,title in zip(self.theme_box.get_model(),self.themes):row[0]=tr(title)
+        self.titlebar.set_text(tr(['Процессы','Производительность','Журнал приложений','Автозагрузка приложений','Пользователи','Подробности','Службы','Параметры'][self.index]))
+        self.names=list(map(tr,['ЦП','Память','Ethernet / сеть','Диски']))
+        if self.prev:
+            saved=[h.copy() for h in self.history[4:]]
+            self.devices(self.prev,self.prev,1)
+            self.history[4:]=saved
+            self.refresh()
+            self.status.set_text('')
+
     def theme(self,b):
         i=b.get_active()
-        name,dark=self.original if not i else ('Adwaita',i==2)
+        name,dark=self.original if not i else ('Adwaita',i>=2)
         self.settings.set_property('gtk-theme-name',name)
         self.settings.set_property('gtk-application-prefer-dark-theme',dark)
+        colors=[('#102337','#152f48','#39c5ff'),('#102920','#19392e','#5cdf9b'),('#2b1932','#412647','#e99cfa'),('#18191b','#282a30','#bdc9de')]
+        style=''
+        if i>=3:
+            base,panel,accent=colors[i-3]
+            style=f'''
+            window,treeview,viewport {{background-color:{base};color:#f3f6fa;}}
+            headerbar,#nav,button,entry,treeview header button {{background-image:none;background-color:{panel};color:#f3f6fa;}}
+            #nav button:checked,button:hover,treeview:selected {{background-color:mix({panel},{accent},0.32);color:white;}}
+            #nav button:checked {{box-shadow:inset 3px 0 {accent};}}
+            #title,#heading {{color:{accent};}}
+            '''
+        self.palette.load_from_data(style.encode())
         self.config.parent.mkdir(exist_ok=True,parents=True)
         self.config.write_text(str(i))
 
@@ -410,7 +467,7 @@ class Window(G.ApplicationWindow):
             self.status.set_visible(i!=1)
             self.index=i
             self.stack.set_visible_child_name(str(i))
-            self.titlebar.set_text(title)
+            self.titlebar.set_text(tr(title))
             self.search.set_visible(i in self.tables)
             self.render()
             if i==6:self.tick()
@@ -441,15 +498,15 @@ class Window(G.ApplicationWindow):
         cpu=100*(1-(d[2]-old[2])/ticks) if self.prev else 0
         ram=100*(1-d[4]/d[3])
         rates=[max(0,(sum(d[i])-sum(old[i]))/dt/1048576) for i in (5,6)]
-        self.stats.set_text(f'ЦП   {cpu:.1f}%        Память   {ram:.1f}%        Сеть   {rates[0]:.2f} МиБ/с        Диски   {rates[1]:.2f} МиБ/с')
-        for i,(title,value) in enumerate(zip(['ЦП','Память','Сеть • приём и передача','Диски • чтение и запись'],[cpu,ram,*rates])):
+        self.stats.set_text(tr(f'ЦП   {cpu:.1f}%        Память   {ram:.1f}%        Сеть   {rates[0]:.2f} МиБ/с        Диски   {rates[1]:.2f} МиБ/с'))
+        for i,(title,value) in enumerate(zip([tr('ЦП'),tr('Память'),tr('Сеть • приём и передача'),tr('Диски • чтение и запись')],[cpu,ram,*rates])):
             self.history[i].append(value)
         self.devices(d,old,dt)
         procview=self.tables[0][0]
-        procview.get_column(2).set_title(f'{cpu:.0f}%\nЦП')
-        procview.get_column(3).set_title(f'{ram:.0f}%\nПамять')
-        procview.get_column(4).set_title(f'{rates[1]*1.048576:.1f} МБ/с\nДиск')
-        procview.get_column(5).set_title(f'{rates[0]*8.388608:.1f} Мбит/с\nСеть')
+        procview.get_column(2).set_title(tr(f'{cpu:.0f}%\nЦП'))
+        procview.get_column(3).set_title(tr(f'{ram:.0f}%\nПамять'))
+        procview.get_column(4).set_title(tr(f'{rates[1]*1.048576:.1f} МБ/с\nДиск'))
+        procview.get_column(5).set_title(tr(f'{rates[0]*8.388608:.1f} Мбит/с\nСеть'))
         speeds=monitor.throughput(d[13],old[13] if self.prev else {},dt)
         last={(r[1],r[7]):r[3] for r in old[7]}
         users=defaultdict(lambda:[0,0.,0.])
@@ -464,11 +521,11 @@ class Window(G.ApplicationWindow):
             u[1]+=load
             u[2]+=rss
             if not flat and pid==os.getpid():name="PulseDesk"
-            rows.append([name,pid,user,round(load,2),round(rss,1),dict(R='Работает',S='Ожидание',T='Пауза',Z='Зомби',I='Простой',D='Ввод-вывод').get(state,state),nice,start])
-        self.data={0:[r+speeds[f"{r[1]}:{r[7]}"] for r in rows],2:[[k,round(v,2)] for k,v in self.totals.items()],3:self.startup,5:rows,4:[[k,n,round(c,2),round(m,1)] for k,(n,c,m) in users.items()],6:[[r[0],r[2],r[3]] for r in services if len(r)>=4]}
+            rows.append([name,pid,user,round(load,2),round(rss,1),dict(R=tr('Работает'),S=tr('Ожидание'),T=tr('Пауза'),Z=tr('Зомби'),I=tr('Простой'),D=tr('Ввод-вывод')).get(state,state),nice,start])
+        self.data={0:[r+speeds[f"{r[1]}:{r[7]}"] for r in rows],2:[[k,round(v,2)] for k,v in self.totals.items()],3:[[a,tr(b),c] for a,b,c in self.startup],5:rows,4:[[k,n,round(c,2),round(m,1)] for k,(n,c,m) in users.items()],6:[[r[0],r[2],r[3]] for r in services if len(r)>=4]}
         self.prev=d
         self.refresh()
-        self.status.set_text(f'{len(rows)} процессов    •    Доступно {d[4]/1048576:.1f} из {d[3]/1048576:.1f} ГиБ')
+        self.status.set_text(tr(f'{len(rows)} процессов    •    Доступно {d[4]/1048576:.1f} из {d[3]/1048576:.1f} ГиБ'))
         self.render()
 
     def render(self):
@@ -489,7 +546,7 @@ class Window(G.ApplicationWindow):
         width,height=w.get_allocated_width(),w.get_allocated_height()
         values=self.history[i]
         peak=100 if i<2 or (i>=4 and self.extra[i][3]=='%') else max(1 if i>=4 else .01,max(values))
-        color=[(.04,.58,.78),(.16,.45,.98),(.85,.1,.35),(.42,.58,.06)][i] if i<4 else ((.65,.36,.92) if self.extra[i][0].startswith("ГП") else (.42,.66,.08))
+        color=[(.04,.58,.78),(.16,.45,.98),(.85,.1,.35),(.42,.58,.06)][i] if i<4 else ((.65,.36,.92) if self.extra[i][0].startswith(tr("ГП")) else (.42,.66,.08))
         c.set_source_rgba(*color,.22)
         c.set_line_width(1)
         c.rectangle(.5,.5,width-1,height-1)
@@ -508,12 +565,12 @@ class Window(G.ApplicationWindow):
 
     def action(self,op,label):
         m,it=self.tables[self.index][0].get_selection().get_selected()
-        if it is None:return self.status.set_text('Выберите строку')
+        if it is None:return self.status.set_text(tr('Выберите строку'))
         row=list(m[it])
         proc=self.index==0
         if proc and not row[1]:
             self.tables[0][0].expand_row(m.get_path(it),False)
-            self.status.set_text('Выберите отдельный процесс внутри группы')
+            self.status.set_text(tr('Выберите отдельный процесс внутри группы'))
             return
         target=row[0]+(f' (PID {row[1]})' if proc else '')
         dialog=G.MessageDialog(transient_for=self,modal=True,buttons=G.ButtonsType.OK_CANCEL,text=f'{label} — {target}?')
@@ -531,9 +588,9 @@ class Window(G.ApplicationWindow):
         d.destroy()
 
     def launch(self):
-        d=G.Dialog(title='Запустить задачу',transient_for=self,modal=True)
-        d.add_buttons('Отмена',0,'Запустить',1)
-        entry=G.Entry(placeholder_text='Команда и аргументы',width_chars=45)
+        d=G.Dialog(title=tr('Запустить задачу'),transient_for=self,modal=True)
+        d.add_buttons(tr('Отмена'),0,tr('Запустить'),1)
+        entry=G.Entry(placeholder_text=tr('Команда и аргументы'),width_chars=45)
         d.get_content_area().add(entry)
         d.show_all()
         if d.run()==1:
