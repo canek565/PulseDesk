@@ -306,6 +306,102 @@ def shortcut():
         return 'GNOME · Ctrl+Shift+Esc'
     return '⚠ KDE / GNOME'
 
+TASK_QML=r'''import QtQuick
+import org.kde.taskmanager as TM
+QtObject {
+    property list<QtObject> objects: [
+    TM.TasksModel { id: tasks; groupMode: TM.TasksModel.GroupDisabled },
+    Instantiator {
+        id: items
+        model: tasks
+        delegate: QtObject {
+            required property var model
+            property var record: model.IsWindow && !model.SkipTaskbar ? [model.AppPid, model.AppId, model.AppName] : null
+        }
+    },
+    Timer {
+        property string last: ""
+        interval: 700; running: true; repeat: true
+        onTriggered: {
+            let result = []
+            for(let i=0;i<items.count;i++) {
+                let obj=items.objectAt(i)
+                if(obj && obj.record) result.push(obj.record)
+            }
+            let data=JSON.stringify(result)
+            if(data!==last) {last=data; console.warn("PULSEWINDOWS"+data)}
+        }
+    }
+    ]
+}
+'''
+def window_info(pid,appid,label):
+    """Resolve Steam metadata from the running game, without reading window titles."""
+    import base64
+    title=label or appid
+    icon=''
+    game=False
+    for link in ('exe','cwd'):
+        try:path=Path(os.readlink('/proc/%d/%s'%(int(pid),link)))
+        except OSError:continue
+        if '/steamapps/common/' not in str(path):continue
+        root,relative=str(path).split('/steamapps/common/',1)
+        folder=relative.split('/')[0]
+        for manifest in (Path(root)/'steamapps').glob('appmanifest_*.acf'):
+            content=field(manifest)
+            if not re.search(r'"installdir"\s+"'+re.escape(folder)+'"',content,re.I):continue
+            name=re.search(r'"name"\s+"([^"]+)"',content,re.I)
+            if not name:continue
+            title=name[1]
+            game=True
+            num=manifest.stem.split('_')[-1]
+            for steam in (Path.home()/'.local/share/Steam',Path.home()/'.var/app/com.valvesoftware.Steam/data/Steam'):
+                for item in (steam/'appcache/librarycache'/num).glob('*.jpg'):
+                    try:
+                        if item.stat().st_size<16000:
+                            icon=base64.b64encode(item.read_bytes()).decode()
+                            break
+                    except OSError:continue
+                if icon:break
+            launcher=0
+            try:
+                parent=int(read('/proc/%d/stat'%pid).rsplit(')',1)[1].split()[1])
+                if field('/proc/%d/comm'%parent).endswith('.sh') and os.readlink('/proc/%d/cwd'%parent).startswith(root+'/steamapps/common/'+folder+'/'):
+                    launcher=parent
+            except (OSError,IndexError,ValueError):pass
+            return [title,icon,game,launcher]
+    return [title,icon,game,0]
+
+def window_stream():
+    import tempfile,shutil,select
+    qml=shutil.which('qml6') or shutil.which('qml')
+    if not qml:return
+    with tempfile.TemporaryDirectory() as tmp:
+        path=Path(tmp)/'tasks.qml'
+        path.write_text(TASK_QML)
+        proc=subprocess.Popen([qml,str(path)],stderr=subprocess.PIPE,stdout=subprocess.DEVNULL,
+            env={**os.environ,'QT_FORCE_STDERR_LOGGING':'1','QT_LOGGING_RULES':'qml.warning=true','QT_MESSAGE_PATTERN':'%{message}'})
+        cache={}
+        try:
+            while proc.poll() is None:
+                ready=select.select([proc.stderr,sys.stdin],[],[],3)[0]
+                if sys.stdin in ready:break
+                if proc.stderr not in ready:continue
+                line=proc.stderr.readline().decode(errors='replace')
+                if 'PULSEWINDOWS' not in line:continue
+                windows=json.loads(line.split('PULSEWINDOWS',1)[1])
+                active={}
+                for pid,appid,label in windows:
+                    if not pid or pid<1:continue
+                    key=(pid,appid,label)
+                    if key not in cache:cache[key]=window_info(*key)
+                    active[key]=cache[key]
+                print(json.dumps([[k[0],k[1],*v] for k,v in active.items()]),flush=True)
+                cache=active
+        finally:
+            proc.terminate()
+            proc.wait()
+
 def latest():
     import urllib.request
     request=urllib.request.Request(f'https://github.com/canek565/PulseDesk/releases/latest?check={int(time.time())}',method='HEAD')
@@ -401,6 +497,7 @@ if __name__=='__main__':
     elif op=='smart': print(json.dumps(smart()))
     elif op=='gpu_tasks': print(json.dumps(gpu_tasks()))
     elif op=='process_tree': print(json.dumps(process_tree(*args)))
+    elif op=='window_stream':window_stream()
     elif op=='latest':print(json.dumps(latest()))
     elif op=='executable':print(json.dumps(executable(*args)))
     elif op=='toggle_startup':toggle_startup(*args)

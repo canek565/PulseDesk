@@ -46,7 +46,7 @@ class Window(G.ApplicationWindow):
         png=Path(__file__).parent.parent/"icons/hicolor/128x128/apps"/(ID+".png")
         if updater.supported():png=updater.ROOT.parent/"icons/hicolor/128x128/apps"/(ID+".png")
         if png.exists():self.set_icon_from_file(str(png))
-        self.set_default_size(1100,680)
+        self.set_default_size(1240,700)
         self.prev=None
         self.busy=False
         self.history=[deque([0]*60,maxlen=60) for _ in range(4)]
@@ -159,7 +159,7 @@ class Window(G.ApplicationWindow):
         anim.set_active(True)
         anim.connect('toggled',lambda b:self.stack.set_transition_duration(240 if b.get_active() else 0))
         self.pages[7].add(anim)
-        self.pages[7].add(G.Label(label='PulseDesk 1.3.0  ·  Обновление раз в секунду',xalign=0))
+        self.pages[7].add(G.Label(label='PulseDesk 1.3.1  ·  Обновление раз в секунду',xalign=0))
         self.setup_features(top)
         settings_page=self.pages[7]
         self.stack.remove(settings_page)
@@ -220,11 +220,12 @@ class Window(G.ApplicationWindow):
         v=G.TreeView(model=self.model)
         self.groups=[self.model.append(None,[title,0,'',0.,0.,'',0,'',-1.,-1.,-1.,None]) for title in [tr('Приложения'),tr('Фоновые процессы')]]
         self.buckets={}
+        self.watch_panel()
         for i,title in [(0,'Имя'),(5,'Состояние'),(3,'ЦП'),(4,'Память'),(8,'Диск'),(9,'Сеть'),(10,'GPU'),(1,'PID'),(2,'Пользователь')]:
             col=G.TreeViewColumn(title)
             col.set_expand(i in (0,3,4,8,9,2))
             col.set_resizable(True)
-            col.set_min_width(165 if i==0 else 92)
+            col.set_min_width(250 if i==0 else (62 if i in (1,3,10) else 92))
             if i==0:
                 pic=G.CellRendererPixbuf(xpad=5)
                 col.pack_start(pic,False)
@@ -260,11 +261,66 @@ class Window(G.ApplicationWindow):
             r.set_property('cell-background',('#%02x4918'%int(82+power*75)) if dark else '#ff%02x%02x'%(int(245-power*32),int(199-power*112)))
         else:r.set_property('cell-background-set',False)
 
+    def watch_panel(self):
+        self.windows=None
+        self.task_icons={}
+        self.task_names={}
+        self.visible_apps=set()
+        self.panel_proc=None
+        if not flat and 'kde' not in os.environ.get('XDG_CURRENT_DESKTOP','').lower():return
+        args=host+['python3','-c',Path(monitor.__file__).read_text(),'window_stream']
+        try:
+            proc=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+        except OSError:return
+        self.panel_proc=proc
+        self.connect('destroy',lambda *_:proc.stdin.close())
+        def read_windows():
+            for line in proc.stdout:
+                try:self.windows=json.loads(line)
+                except ValueError:continue
+            self.windows=None
+        threading.Thread(target=read_windows,daemon=True).start()
+
+    def map_windows(self,rows):
+        import base64
+        from gi.repository import Gio
+        snapshot=self.windows
+        self.task_names={}
+        self.visible_apps=set()
+        self.panel_ready=snapshot is not None
+        if not self.panel_ready:return
+        processes={r[1]:r for r in rows}
+        aliases={}
+        for pid,appid,title,raw,game,launcher in snapshot:
+            if pid not in processes:continue
+            comm,_,user=processes[pid][:3]
+            key=comm.lower()
+            if appid==ID:title='PulseDesk'
+            if not game:title=self.app_names.get(key,title or comm)
+            self.visible_apps.add((title,user))
+            self.task_names[pid]=title
+            if key not in ('python','python3','bash','sh','java','electron','wine','wine64','env'):
+                aliases[(key,user)]=title
+            if game and launcher in processes and processes[launcher][2]==user and processes[launcher][0].endswith('.sh'):
+                self.task_names[launcher]=title
+            if title not in self.task_icons:
+                if raw:
+                    icon=Gio.BytesIcon.new(GLib.Bytes.new(base64.b64decode(raw)))
+                else:
+                    icon=self.icons.get(title.lower()) or self.icons.get(key) or Gio.ThemedIcon.new_with_default_fallbacks(appid or 'application-x-executable')
+                self.task_icons[title]=icon
+        for r in rows:
+            lookup=(r[0].lower(),r[2])
+            if lookup in aliases:self.task_names.setdefault(r[1],aliases[lookup])
+
+    def process_title(self,row):
+        return self.task_names.get(row[1],self.app_names.get(row[0].lower(),row[0]))
+
     def processes(self,v,desired):
         m=self.model
         grouped=defaultdict(dict)
         for key,row in desired.items():
-            title=self.app_names.get(row[0].lower(),row[0])
+            title=self.process_title(row)
             grouped[(title,row[2])][key]=row
         for name in self.buckets.keys()-grouped.keys():
             parent,_=self.buckets.pop(name)
@@ -275,8 +331,13 @@ class Window(G.ApplicationWindow):
                 m.set(it,list(range(11)),row)
         for ident,children in grouped.items():
             name,user=ident
-            icon=self.icons.get(name.lower())
-            category=int(icon is None)
+            icon=self.task_icons.get(name) or self.icons.get(name.lower())
+            category=int(ident not in self.visible_apps) if self.panel_ready else int(icon is None)
+            if ident in self.buckets:
+                existing=self.buckets[ident][0]
+                if m.get_path(existing).get_indices()[0]!=m.get_path(self.groups[category]).get_indices()[0]:
+                    m.remove(existing)
+                    del self.buckets[ident]
             counts[category]+=1
             icon=icon or self.fallback
             row=next(iter(children.values())).copy()
@@ -300,6 +361,7 @@ class Window(G.ApplicationWindow):
                 else:items[key]=m.append(parent,child+[icon])
         for i,title in enumerate([tr('Приложения'),tr('Фоновые процессы')]):
             m.set_value(self.groups[i],0,f'{title} ({counts[i]})')
+            if not counts[i]:getattr(self,'opened',set()).discard(i)
             if counts[i] and i not in getattr(self,'opened',set()):
                 v.expand_row(m.get_path(self.groups[i]),False)
                 self.opened=getattr(self,'opened',set())|{i}
@@ -616,6 +678,7 @@ class Window(G.ApplicationWindow):
             u[2]+=rss
             if not flat and pid==os.getpid():name="PulseDesk"
             rows.append([name,pid,user,round(load,2),round(rss,1),dict(R=tr('Работает'),S=tr('Ожидание'),T=tr('Пауза'),Z=tr('Зомби'),I=tr('Простой'),D=tr('Ввод-вывод')).get(state,state),nice,start])
+        self.map_windows(rows)
         self.data={0:[r+speeds[f"{r[1]}:{r[7]}"]+[float(max(self.gpu.get(str(r[1]),-1),self.drm_gpu.get(str(r[1]),-1)))] for r in rows],2:[[k,round(v,2)] for k,v in self.totals.items()],3:[[a,tr(b),c] for a,b,c in self.startup],5:rows,4:[[k,n,round(c,2),round(m,1)] for k,(n,c,m) in users.items()],6:[[r[0],r[2],r[3]] for r in services if len(r)>=4]}
         self.prev=d
         self.refresh()
@@ -630,7 +693,7 @@ class Window(G.ApplicationWindow):
         v,m=self.tables[self.index]
         q=self.search.get_text().casefold()
         key=lambda r:(r[1],r[7]) if self.index in (0,5) else r[2] if self.index==3 else r[0]
-        desired={key(r):r for r in self.data[self.index] if q in ' '.join(map(str,r[:3])).casefold() or (self.index==0 and q in self.app_names.get(r[0].lower(),'').casefold())}
+        desired={key(r):r for r in self.data[self.index] if q in ' '.join(map(str,r[:3])).casefold() or (self.index==0 and q in self.process_title(r).casefold())}
         if self.index==0:return self.processes(v,desired)
         existing=[(key(r),r.iter) for r in m]
         for k,it in existing:

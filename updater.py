@@ -2,7 +2,7 @@
 import hashlib, json, os, re, tempfile, urllib.request, zipfile, shutil, sys, subprocess
 from pathlib import Path
 
-VERSION='1.3.0'
+VERSION='1.3.1'
 ROOT=Path.home()/'.local/share/pulsedesk'
 BASE='https://github.com/canek565/PulseDesk/releases/download/'
 FILES=('pulsedesk.py','monitor.py','tray.py','languages.py','timeline.py','updater.py')
