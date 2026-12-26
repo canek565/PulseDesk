@@ -147,14 +147,10 @@ class Window(G.ApplicationWindow):
         self.pages[7].add(G.Label(label='Оформление',xalign=0))
         self.palette=G.CssProvider()
         G.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),self.palette,810)
-        theme=self.theme_box=G.ComboBoxText()
-        self.themes=['Системная тема','Светлая тема','Тёмная тема','Океан','Лес','Слива','Графит']
-        for t in self.themes:theme.append_text(t)
+        self.themes=['Системная тема','Светлая тема','Тёмная тема','Океан','Лес','Слива','Графит','Песок','Лёд','Сакура','Закат','Контраст']
         self.settings=G.Settings.get_default()
         self.original=[self.settings.get_property(k) for k in ['gtk-theme-name','gtk-application-prefer-dark-theme']]
-        theme.connect('changed',self.theme)
-        theme.set_active(int(self.config.read_text()) if self.config.exists() and self.config.read_text() in tuple('0123456') else 0)
-        self.pages[7].add(theme)
+        self.pages[7].add(self.gallery())
         self.pause=G.CheckButton(label='Приостановить мониторинг')
         self.pages[7].add(self.pause)
         anim=G.CheckButton(label='Анимация переходов')
@@ -163,6 +159,13 @@ class Window(G.ApplicationWindow):
         self.pages[7].add(anim)
         self.pages[7].add(G.Label(label='PulseDesk 1.2.0  ·  Обновление раз в секунду',xalign=0))
         self.setup_features(top)
+        settings_page=self.pages[7]
+        self.stack.remove(settings_page)
+        viewport=G.ScrolledWindow()
+        viewport.set_policy(G.PolicyType.NEVER,G.PolicyType.AUTOMATIC)
+        settings_page.set_border_width(10)
+        viewport.add(settings_page)
+        self.stack.add_named(viewport,'7')
         self.startup=[]
         import tray
         tray.register(self,ID)
@@ -443,7 +446,7 @@ class Window(G.ApplicationWindow):
             languages.current=i
         for setter,text in self.bindings:
             if text:setter(tr(text))
-        for row,title in zip(self.theme_box.get_model(),self.themes):row[0]=tr(title)
+        for n,mark in enumerate(self.marks):mark.set_text('✓' if self.tiles[n].get_active() else ' ')
         self.titlebar.set_text(tr(['Процессы','Производительность','Журнал приложений','Автозагрузка приложений','Пользователи','Подробности','Службы','Параметры'][self.index]))
         self.names=list(map(tr,['ЦП','Память','Ethernet / сеть','Диски']))
         if self.prev:
@@ -453,22 +456,100 @@ class Window(G.ApplicationWindow):
             self.refresh()
             self.status.set_text('')
 
-    def theme(self,b):
-        i=b.get_active()
-        name,dark=self.original if not i else ('Adwaita',i>=2)
+    palettes=[
+        ('#e4eaf0','#ffffff','#3477db'),('#f5f6fa','#ffffff','#246bc1'),
+        ('#1d2025','#30343c','#62afff'),('#102337','#152f48','#39c5ff'),
+        ('#102920','#19392e','#5cdf9b'),('#2b1932','#412647','#e99cfa'),
+        ('#18191b','#282a30','#bdc9de'),('#fff4e2','#ffe6c2','#934800'),
+        ('#edf9fc','#d2edf4','#07637b'),('#fff1f5','#ffdde8','#af235b'),
+        ('#241614','#432825','#ff9266'),('#000000','#151515','#fcdb51')]
+
+    def gallery(self):
+        grid=G.Grid(column_spacing=10,row_spacing=10,column_homogeneous=True)
+        self.tiles=[]
+        self.marks=[]
+        first=None
+        for i,title in enumerate(self.themes):
+            tile=G.RadioButton.new_from_widget(first)
+            if first is None:first=tile
+            tile.set_mode(False)
+            tile.set_name('theme-tile')
+            content=box(True)
+            preview=G.DrawingArea()
+            preview.set_size_request(142,54)
+            preview.connect('draw',self.preview,i)
+            content.add(preview)
+            line=box()
+            line.add(G.Label(label=title,xalign=0))
+            mark=G.Label(label=' ')
+            line.pack_end(mark,False,False,0)
+            content.add(line)
+            tile.add(content)
+            tile.connect('toggled',self.theme,i)
+            self.tiles.append(tile)
+            self.marks.append(mark)
+            grid.attach(tile,i%3,i//3,1,1)
+        saved=self.config.read_text().strip() if self.config.exists() else '0'
+        i=int(saved) if saved in list(map(str,range(len(self.tiles)))) else 0
+        if i:self.tiles[i].set_active(True)
+        else:self.theme(first,0)
+        return grid
+
+    def preview(self,w,c,i):
+        width=w.get_allocated_width()
+        base,panel,accent=self.palettes[i]
+        def color(hexcode,alpha=1):
+            c.set_source_rgba(*(int(hexcode[k:k+2],16)/255 for k in (1,3,5)),alpha)
+        def rect(x,y,width,height,shade,alpha=1):
+            color(shade,alpha)
+            c.rectangle(x,y,width,height)
+            c.fill()
+        rect(0,0,width,54,base)
+        side=int(width*.26)
+        rect(0,0,side,54,panel)
+        rect(6,8,side-12,7,accent,.32)
+        rect(6,8,3,7,accent)
+        for y in [22,31,40]:rect(9,y,side-19,3,accent,.48)
+        rect(side+7,7,width-side-14,40,panel)
+        for j in range(1,5):rect(side+7,7+j*8,width-side-14,1,accent,.13)
+        for j,v in enumerate([8,12,9,24,16,20,12,14,30,23,28,19,22]):
+            c.line_to(side+10+j*(width-side-20)/12,44-v)
+        color(accent)
+        c.set_line_width(2)
+        c.stroke_preserve()
+        c.line_to(width-10,45)
+        c.line_to(side+10,45)
+        color(accent,.18)
+        c.fill()
+        if i==0:
+            rect(0,0,width/2,54,'#102337',.55)
+        if self.tiles[i].get_active():
+            color(accent)
+            c.rectangle(1,1,width-2,52)
+            c.stroke()
+
+    def theme(self,b,i):
+        if not b.get_active():return
+        for n,mark in enumerate(self.marks):
+            mark.set_text('✓' if n==i else ' ')
+            self.tiles[n].queue_draw()
+        name,dark=self.original if not i else ('Adwaita',i>=2 and i not in (7,8,9))
         self.settings.set_property('gtk-theme-name',name)
         self.settings.set_property('gtk-application-prefer-dark-theme',dark)
-        colors=[('#102337','#152f48','#39c5ff'),('#102920','#19392e','#5cdf9b'),('#2b1932','#412647','#e99cfa'),('#18191b','#282a30','#bdc9de')]
         style=''
         if i>=3:
-            base,panel,accent=colors[i-3]
+            base,panel,accent=self.palettes[i]
+            fg='#f3f6fa' if dark else '#16232d'
             style=f'''
-            window,treeview,viewport {{background-color:{base};color:#f3f6fa;}}
-            headerbar,#nav,button,entry,treeview header button {{background-image:none;background-color:{panel};color:#f3f6fa;}}
-            #nav button:checked,button:hover,treeview:selected {{background-color:mix({panel},{accent},0.32);color:white;}}
+            window,treeview,viewport {{background-color:{base};color:{fg};}}
+            headerbar,#nav,button,entry,treeview header button {{background-image:none;background-color:{panel};color:{fg};}}
+            #nav button:checked,button:hover,treeview:selected {{background-color:mix({panel},{accent},0.26);color:{fg};}}
             #nav button:checked {{box-shadow:inset 3px 0 {accent};}}
             #title,#heading {{color:{accent};}}
             '''
+        accent=self.palettes[i][2]
+        style+=f'''#theme-tile {{padding:8px;border-radius:9px;}}
+        #theme-tile:checked {{box-shadow:inset 0 0 0 2px {accent};}}'''
         self.palette.load_from_data(style.encode())
         self.config.parent.mkdir(exist_ok=True,parents=True)
         self.config.write_text(str(i))

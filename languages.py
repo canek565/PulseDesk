@@ -58,8 +58,20 @@ Zakończ drzewo|Historia obciążenia|Alerty i wykresy|CPU w zasobniku|Płynne w
 İşlem ağacını sonlandır|Kaynak geçmişi|Bildirim ve grafikler|Tepside CPU|Akıcı grafikler|Bildirimler|Yükle ve yeniden başlat
 结束进程树|资源历史|通知和图表|托盘 CPU|平滑图表|通知|安装并重新启动
 プロセスツリーを終了|負荷履歴|通知とグラフ|トレイに CPU 表示|滑らかなグラフ|通知|インストールして再起動"""
+palette_names="""Песок|Лёд|Сакура|Закат|Контраст
+Sand|Ice|Sakura|Sunset|Contrast
+Пісок|Лід|Сакура|Захід сонця|Контраст
+Sand|Eis|Kirschblüte|Abendrot|Kontrast
+Arena|Hielo|Sakura|Atardecer|Contraste
+Sable|Glace|Sakura|Crépuscule|Contraste
+Sabbia|Ghiaccio|Sakura|Tramonto|Contrasto
+Areia|Gelo|Sakura|Pôr do sol|Contraste
+Piasek|Lód|Sakura|Zachód|Kontrast
+Kum|Buz|Sakura|Gün batımı|Kontrast
+沙色|冰蓝|樱花|日落|高对比度
+砂|氷|桜|夕焼け|コントラスト"""
 tables=[{} for _ in languages]
-for block in (primary,secondary,features,extra):
+for block in (primary,secondary,features,extra,palette_names):
     rows=[line.split('|') for line in block.splitlines()]
     assert len(rows)==len(tables)
     for i,row in enumerate(rows):
