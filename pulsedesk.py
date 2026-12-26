@@ -149,7 +149,7 @@ class Window(G.ApplicationWindow):
         anim.set_active(True)
         anim.connect('toggled',lambda b:self.stack.set_transition_duration(240 if b.get_active() else 0))
         self.pages[7].add(anim)
-        self.pages[7].add(G.Label(label='PulseDesk 1.0.5  ·  Обновление раз в секунду',xalign=0))
+        self.pages[7].add(G.Label(label='PulseDesk 1.0.6  ·  Обновление раз в секунду',xalign=0))
         self.startup=[]
         import tray
         tray.register(self,ID)
@@ -177,8 +177,10 @@ class Window(G.ApplicationWindow):
                 if score>scores.get(key,0):
                     self.icons[key]=app.get_icon()
                     scores[key]=score
-        if 'steam' in self.icons:
-            self.icons['steamwebhelper']=self.icons['steam']
+        self.app_names={'chrome':'Google Chrome','youtify-linux-x':'Youtify',
+                        'steam':'Steam','steamwebhelper':'Steam'}
+        for title,icon in [('Google Chrome','google-chrome'),('Youtify','youtify-linux'),('Steam','steam')]:
+            self.icons[title.lower()]=self.icons.get(icon) or self.icons.get(title.lower()) or Gio.ThemedIcon.new(icon)
         self.fallback=Gio.ThemedIcon.new('application-x-executable')
         self.model=G.TreeStore(str,int,str,float,float,str,int,str,float,float,Gio.Icon)
         v=G.TreeView(model=self.model)
@@ -227,7 +229,8 @@ class Window(G.ApplicationWindow):
         m=self.model
         grouped=defaultdict(dict)
         for key,row in desired.items():
-            grouped[(row[0],row[2])][key]=row
+            title=self.app_names.get(row[0].lower(),row[0])
+            grouped[(title,row[2])][key]=row
         for name in self.buckets.keys()-grouped.keys():
             parent,_=self.buckets.pop(name)
             m.remove(parent)
@@ -241,7 +244,8 @@ class Window(G.ApplicationWindow):
             category=int(icon is None)
             counts[category]+=1
             icon=icon or self.fallback
-            row=next(iter(children.values()))
+            row=next(iter(children.values())).copy()
+            row[0]=name
             if len(children)>1:
                 cpu=sum(r[3] for r in children.values())
                 rss=sum(r[4] for r in children.values())
@@ -471,7 +475,7 @@ class Window(G.ApplicationWindow):
         v,m=self.tables[self.index]
         q=self.search.get_text().casefold()
         key=lambda r:(r[1],r[7]) if self.index in (0,5) else r[2] if self.index==3 else r[0]
-        desired={key(r):r for r in self.data[self.index] if q in ' '.join(map(str,r[:3])).casefold()}
+        desired={key(r):r for r in self.data[self.index] if q in ' '.join(map(str,r[:3])).casefold() or (self.index==0 and q in self.app_names.get(r[0].lower(),'').casefold())}
         if self.index==0:return self.processes(v,desired)
         existing=[(key(r),r.iter) for r in m]
         for k,it in existing:
