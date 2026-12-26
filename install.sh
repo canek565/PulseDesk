@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+id=io.github.canek565.PulseDesk
+root=${DESTDIR:-}${PREFIX:-/usr}
+for file in pulsedesk monitor tray; do
+ install -Dm644 "$file.py" "$root/share/pulsedesk/$file.py"
+done
+install -Dm644 "$id.svg" "$root/share/icons/hicolor/scalable/apps/$id.svg"
+install -Dm644 "$id.desktop" "$root/share/applications/$id.desktop"
+mkdir -p "$root/bin"
+printf '#!/bin/sh\nexec python3 "%s/share/pulsedesk/pulsedesk.py" "$@"\n' "${PREFIX:-/usr}" > "$root/bin/pulsedesk"
+chmod 755 "$root/bin/pulsedesk"

@@ -1,0 +1,22 @@
+app-id: io.github.canek565.PulseDesk
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+command: pulsedesk
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --talk-name=org.freedesktop.Flatpak
+  - --talk-name=org.kde.StatusNotifierWatcher
+modules:
+  - name: pulsedesk
+    buildsystem: simple
+    build-commands:
+      - PREFIX=/app sh install.sh
+    sources:
+      - type: dir
+        path: .
+        skip:
+          - .git
+          - __pycache__

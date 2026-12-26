@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=PulseDesk
+GenericName=Task Manager
+GenericName[ru]=Диспетчер задач
+Exec=pulsedesk
+Icon=io.github.canek565.PulseDesk
+StartupWMClass=io.github.canek565.PulseDesk
+Categories=System;Monitor;
+Keywords=CPU;Memory;Processes;Диспетчер;Задачи;
