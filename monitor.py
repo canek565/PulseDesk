@@ -123,7 +123,7 @@ def toggle_startup(name,enabled):
 
 def latest():
     import urllib.request
-    request=urllib.request.Request('https://github.com/canek565/PulseDesk/releases/latest',method='HEAD')
+    request=urllib.request.Request(f'https://github.com/canek565/PulseDesk/releases/latest?check={int(time.time())}',method='HEAD')
     with urllib.request.urlopen(request,timeout=8) as response:
         tag=response.geturl().rsplit('/',1)[-1]
     if not re.fullmatch(r'v\d+\.\d+\.\d+',tag):raise ValueError(tag)

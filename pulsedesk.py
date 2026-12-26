@@ -160,7 +160,7 @@ class Window(G.ApplicationWindow):
         anim.set_active(True)
         anim.connect('toggled',lambda b:self.stack.set_transition_duration(240 if b.get_active() else 0))
         self.pages[7].add(anim)
-        self.pages[7].add(G.Label(label='PulseDesk 1.1.0  ·  Обновление раз в секунду',xalign=0))
+        self.pages[7].add(G.Label(label='PulseDesk 1.1.1  ·  Обновление раз в секунду',xalign=0))
         self.setup_features(top)
         self.startup=[]
         import tray
@@ -678,7 +678,7 @@ class Window(G.ApplicationWindow):
             if error:
                 if not automatic:self.alert(error)
                 return
-            newer=tuple(map(int,tag[1:].split('.')))>(1,1,0)
+            newer=tuple(map(int,tag[1:].split('.')))>(1,1,1)
             if not newer:
                 if not automatic:self.alert(tr('Установлена последняя версия'))
                 return
