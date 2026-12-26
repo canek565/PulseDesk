@@ -18,6 +18,7 @@ def sample():
         if Path('/sys/block',cols[2]).exists() and not cols[2].startswith(('loop','dm-')):
             for i in range(2): disk[i]+=int(cols[5+i*4])*512
     rows=[]
+    threads=0
     for p in Path('/proc').iterdir():
         if not p.name.isdigit(): continue
         try:
@@ -26,9 +27,14 @@ def sample():
             uid=p.stat().st_uid
             try: user=pwd.getpwuid(uid).pw_name
             except KeyError: user=str(uid)
+            threads+=int(s[17])
             rows.append([name.split('(',1)[1],int(p.name),user,int(s[11])+int(s[12]),int(s[21])*os.sysconf('SC_PAGE_SIZE')/1048576,s[0],int(s[16]),s[19]])
         except (OSError,ValueError,IndexError): pass
-    return [time.monotonic(),sum(cpu),sum(cpu[3:5]),mem['MemTotal'],mem['MemAvailable'],net,disk,rows,os.getpid(),os.sysconf('SC_CLK_TCK')]
+    fields=[line.split(':',1) for line in read('/proc/cpuinfo').splitlines() if ':' in line]
+    model=next((v.strip() for k,v in fields if k.strip()=='model name'),'CPU')
+    speeds=[float(v) for k,v in fields if k.strip()=='cpu MHz']
+    info=[model,sum(speeds)/max(1,len(speeds))/1000,os.cpu_count(),threads,int(float(read('/proc/uptime').split()[0]))]
+    return [time.monotonic(),sum(cpu),sum(cpu[3:5]),mem['MemTotal'],mem['MemAvailable'],net,disk,rows,os.getpid(),os.sysconf('SC_CLK_TCK'),info]
 
 def control(pid,start,action):
     if pid<=1 or pid==os.getpid(): raise ValueError('Защищённый процесс')
