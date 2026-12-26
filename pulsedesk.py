@@ -69,7 +69,9 @@ class Window(G.ApplicationWindow):
         nav.set_name('nav')
         root.add(nav)
         header=G.HeaderBar(show_close_button=True)
-        header.pack_start(G.Image.new_from_icon_name(ID if flat else "pulsedesk",G.IconSize.LARGE_TOOLBAR))
+        from gi.repository import GdkPixbuf
+        logo=png if png.exists() else Path(__file__).parent/'icons/32.png'
+        header.pack_start(G.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_scale(str(logo),20,20,True)))
         header.pack_start(G.Label(label='Диспетчер задач'))
         self.set_titlebar(header)
         nav.pack_start(button('☰',lambda:self.collapse(nav)),False,False,0)
@@ -99,7 +101,12 @@ class Window(G.ApplicationWindow):
             if first is None: first=b
             b.set_mode(False)
             line=box()
-            line.add(G.Image.new_from_icon_name(icon,G.IconSize.BUTTON))
+            if i==1:
+                glyph=G.DrawingArea()
+                glyph.set_size_request(18,18)
+                glyph.connect('draw',self.graph_icon)
+                line.add(glyph)
+            else:line.add(G.Image.new_from_icon_name(icon,G.IconSize.BUTTON))
             line.add(G.Label(label=title))
             b.add(line)
             if i==7:nav.pack_end(b,False,False,0)
@@ -142,7 +149,7 @@ class Window(G.ApplicationWindow):
         anim.set_active(True)
         anim.connect('toggled',lambda b:self.stack.set_transition_duration(240 if b.get_active() else 0))
         self.pages[7].add(anim)
-        self.pages[7].add(G.Label(label='PulseDesk 1.0.1  ·  Обновление раз в секунду',xalign=0))
+        self.pages[7].add(G.Label(label='PulseDesk 1.0.2  ·  Обновление раз в секунду',xalign=0))
         self.startup=[]
         import tray
         tray.register(self,ID)
@@ -242,27 +249,15 @@ class Window(G.ApplicationWindow):
     def performance(self):
         pane=box()
         self.pages[1].pack_start(pane,True,True,0)
-        side=box(True)
-        pane.add(side)
-        self.charts=[]
-        self.metric=0
+        self.side=box(True)
+        scroll=G.ScrolledWindow()
+        scroll.set_policy(G.PolicyType.NEVER,G.PolicyType.AUTOMATIC)
+        scroll.set_size_request(255,180)
+        scroll.add(self.side)
+        pane.add(scroll)
         self.names=['ЦП','Память','Ethernet / сеть','Диски']
-        first=None
-        for i in [0,1,3,2]:
-            b=G.RadioButton.new_from_widget(first)
-            if first is None:first=b
-            b.set_mode(False)
-            line=box()
-            chart=G.DrawingArea()
-            chart.set_size_request(68,49)
-            chart.connect('draw',self.draw,i)
-            line.add(chart)
-            label=G.Label(xalign=0)
-            line.add(label)
-            b.add(line)
-            side.add(b)
-            b.connect('toggled',self.choose,i)
-            self.charts.append((i,label,chart))
+        self.extra={}
+        self.cards([])
         detail=box(True)
         detail.set_border_width(12)
         pane.pack_start(detail,True,True,0)
@@ -284,6 +279,57 @@ class Window(G.ApplicationWindow):
         self.details=G.Label(xalign=0,selectable=True)
         detail.add(self.details)
 
+    def cards(self,keys):
+        self.keys=keys
+        for widget in self.side.get_children():widget.destroy()
+        self.charts=[]
+        self.metric=0
+        first=None
+        for i in [0,1,*range(4,4+len(keys)),2]:
+            b=G.RadioButton.new_from_widget(first)
+            if first is None:first=b
+            b.set_mode(False)
+            line=box()
+            chart=G.DrawingArea()
+            chart.set_size_request(62,48)
+            chart.connect('draw',self.draw,i)
+            line.add(chart)
+            label=G.Label(xalign=0,ellipsize=3,max_width_chars=21)
+            line.pack_start(label,True,True,0)
+            b.add(line)
+            self.side.add(b)
+            b.connect('toggled',self.choose,i)
+            self.charts.append((i,label,chart))
+        self.side.show_all()
+
+    def devices(self,d,old,dt):
+        disks,gpus=d[11:]
+        keys=list(disks)+list(gpus)
+        if keys!=self.keys:
+            self.history=self.history[:4]+[deque([0]*60,maxlen=60) for _ in keys]
+            self.cards(keys)
+        self.extra={}
+        for j,(key,record) in enumerate(disks.items()):
+            name,kind,size,rd,wr,ms=record
+            prev=old[11].get(key,record)
+            busy=min(100,max(0,(ms-prev[5])/(10*dt)))
+            speeds=[max(0,(record[n]-prev[n])/dt/2**20) for n in (3,4)]
+            info=f'Активное время   {busy:.1f} %       Ёмкость   {size:.1f} ГиБ\n\nЧтение   {speeds[0]:.2f} МиБ/с       Запись   {speeds[1]:.2f} МиБ/с'
+            self.extra[4+j]=(f'Диск {j} ({key})',name,busy,'%',info,kind)
+        for j,(key,(name,val,unit,info)) in enumerate(gpus.items()):
+            self.extra[4+len(disks)+j]=(f'ГП {j}',name,val,unit,info,name.replace('NVIDIA GeForce ','').replace('Intel UHD Graphics ','Intel UHD '))
+        for i,record in self.extra.items():self.history[i].append(record[2] or 0)
+
+    def graph_icon(self,w,c):
+        color=w.get_style_context().get_color(w.get_state_flags())
+        c.set_source_rgba(color.red,color.green,color.blue,1)
+        c.translate(0,(w.get_allocated_height()-18)/2)
+        c.set_line_width(1.4)
+        c.rectangle(1,2,16,14)
+        c.stroke()
+        for x,y in [(2,11),(5,11),(7,6),(10,13),(12,9),(16,9)]:c.line_to(x,y)
+        c.stroke()
+
     def choose(self,b,i):
         if b.get_active():
             self.metric=i
@@ -293,10 +339,27 @@ class Window(G.ApplicationWindow):
         d=self.prev
         model,ghz,cores,threads,up=d[10]
         for i,label,chart in self.charts:
+            if i>=4:
+                title,name,val,unit,info,short=self.extra[i]
+                text=(f'{val:.1f} {unit}' if title.startswith('Диск') else f'{val:.0f} {unit}') if val is not None else 'нет данных'
+                label.set_text(f'{title}\n{short}\n{text}' if unit!='%' or title.startswith('ГП') else f'{title}\n{short}   {text}')
+                label.set_tooltip_text(name)
+                chart.queue_draw()
+                continue
             value=self.history[i][-1]
             label.set_text(self.names[i]+'\n'+(f'{value:.0f} %' if i<2 else f'{value:.2f} МиБ/с')+(f'  {ghz:.2f} ГГц' if i==0 else ''))
             chart.queue_draw()
         i=self.metric
+        if i>=4:
+            title,name,val,unit,info,short=self.extra[i]
+            self.heading.set_text(title)
+            self.modelname.set_text(name)
+            self.modelname.set_tooltip_text(name)
+            self.scale.set_text(('Активное время' if title.startswith('Диск') else 'Загрузка ГП')+'   ·   0–100 %' if unit=='%' else f'Частота   ·   0–{max(1,max(self.history[i])):.0f} МГц')
+            self.details.set_text((f'{val:.1f} {unit}' if val is not None else 'Нет данных')+'\n'+info)
+            self.large.queue_draw()
+            return
+        self.modelname.set_tooltip_text(None)
         self.heading.set_text(self.names[i])
         self.modelname.set_text([model,f'{d[3]/1048576:.1f} ГиБ','Все сетевые интерфейсы','Блочные устройства'][i])
         self.scale.set_text('Использование, %                                     100%' if i<2 else f'МиБ/с     максимум шкалы {max(.01,max(self.history[i])):.2f}')
@@ -355,6 +418,7 @@ class Window(G.ApplicationWindow):
         self.stats.set_text(f'ЦП   {cpu:.1f}%        Память   {ram:.1f}%        Сеть   {rates[0]:.2f} МиБ/с        Диски   {rates[1]:.2f} МиБ/с')
         for i,(title,value) in enumerate(zip(['ЦП','Память','Сеть • приём и передача','Диски • чтение и запись'],[cpu,ram,*rates])):
             self.history[i].append(value)
+        self.devices(d,old,dt)
         procview=self.tables[0][0]
         procview.get_column(2).set_title(f'{cpu:.0f}%\nЦП')
         procview.get_column(3).set_title(f'{ram:.0f}%\nПамять')
@@ -395,8 +459,8 @@ class Window(G.ApplicationWindow):
     def draw(self,w,c,i):
         width,height=w.get_allocated_width(),w.get_allocated_height()
         values=self.history[i]
-        peak=100 if i<2 else max(.01,max(values))
-        color=[(.04,.58,.78),(.16,.45,.98),(.85,.1,.35),(.42,.58,.06)][i]
+        peak=100 if i<2 or (i>=4 and self.extra[i][3]=='%') else max(1 if i>=4 else .01,max(values))
+        color=[(.04,.58,.78),(.16,.45,.98),(.85,.1,.35),(.42,.58,.06)][i] if i<4 else ((.65,.36,.92) if self.extra[i][0].startswith("ГП") else (.42,.66,.08))
         c.set_source_rgba(*color,.22)
         c.set_line_width(1)
         c.rectangle(.5,.5,width-1,height-1)

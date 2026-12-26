@@ -4,6 +4,48 @@ from pathlib import Path
 def read(path):
     return Path(path).read_text(errors='replace')
 
+def field(path,default=''):
+    try:return read(path).strip()
+    except OSError:return default
+
+def query(args):
+    try:return subprocess.check_output(args,timeout=1.5,text=True,stderr=subprocess.DEVNULL).strip()
+    except (OSError,subprocess.SubprocessError):return ''
+
+def graphics():
+    cards=[p for p in sorted(Path('/sys/class/drm').glob('card*')) if p.name[4:].isdigit() and (p/'device/vendor').exists()]
+    nv={}
+    if any(field(p/'device/vendor')=='0x10de' for p in cards):
+        for line in query(['nvidia-smi','--query-gpu=pci.bus_id,name,utilization.gpu,memory.used,memory.total,temperature.gpu','--format=csv,noheader,nounits']).splitlines():
+            parts=line.split(', ')
+            if len(parts)==6:nv[parts[0].lower()[-12:]]=parts[1:]
+    result={}
+    for p in cards:
+        dev=p/'device'
+        addr=dev.resolve().name
+        vendor=field(dev/'vendor')
+        name=query(['lspci','-s',addr]).split(': ')[-1].split(' (rev')[0] or p.name
+        if '[' in name:name=name.split('[')[-1].split(']')[0]
+        value=field(dev/'gpu_busy_percent')
+        unit='%'
+        details=''
+        if addr in nv:
+            name,value,used,total,temp=nv[addr]
+            details=f'Видеопамять   {used} / {total} МиБ     Температура   {temp} °C'
+        elif vendor=='0x8086':
+            name='Intel '+(name[6:] if name.startswith('Intel ') else name)
+            gt=p/'gt/gt0'
+            freq=field(gt/'rps_act_freq_mhz') or field(p/'gt_cur_freq_mhz')
+            if not value:value,unit=freq,'МГц'
+            details='Встроенная графика' if addr.endswith('00:02.0') else 'Графика Intel'
+            details+='     Частота   '+(freq or '—')+' МГц'
+        elif field(dev/'mem_info_vram_total').isdigit():
+            details='Видеопамять   %d / %d МиБ'%(int(field(dev/'mem_info_vram_used','0'))//2**20,int(field(dev/'mem_info_vram_total'))//2**20)
+        try:value=float(value)
+        except ValueError:value=None
+        result[addr]=[name,value,unit,details]
+    return result
+
 def sample():
     cpu=list(map(int,read('/proc/stat').splitlines()[0].split()[1:9]))
     mem={k:int(v.split()[0]) for k,v in (line.split(':') for line in read('/proc/meminfo').splitlines())}
@@ -13,9 +55,13 @@ def sample():
         if name.strip()!='lo':
             for i in range(2): net[i]+=int(values.split()[8*i])
     disk=[0,0]
+    disks={}
     for line in read('/proc/diskstats').splitlines():
         cols=line.split()
-        if Path('/sys/block',cols[2]).exists() and not cols[2].startswith(('loop','dm-')):
+        path=Path('/sys/block',cols[2])
+        if (path/'device').exists() and not cols[2].startswith('sr'):
+            kind='USB' if '/usb' in str(path.resolve()) else ('HDD' if field(path/'queue/rotational')=='1' else 'SSD')
+            disks[cols[2]]=[field(path/'device/model') or cols[2],kind,int(field(path/'size','0'))/2**21,int(cols[5])*512,int(cols[9])*512,int(cols[12])]
             for i in range(2): disk[i]+=int(cols[5+i*4])*512
     rows=[]
     threads=0
@@ -34,7 +80,7 @@ def sample():
     model=next((v.strip() for k,v in fields if k.strip()=='model name'),'CPU')
     speeds=[float(v) for k,v in fields if k.strip()=='cpu MHz']
     info=[model,sum(speeds)/max(1,len(speeds))/1000,os.cpu_count(),threads,int(float(read('/proc/uptime').split()[0]))]
-    return [time.monotonic(),sum(cpu),sum(cpu[3:5]),mem['MemTotal'],mem['MemAvailable'],net,disk,rows,os.getpid(),os.sysconf('SC_CLK_TCK'),info]
+    return [time.monotonic(),sum(cpu),sum(cpu[3:5]),mem['MemTotal'],mem['MemAvailable'],net,disk,rows,os.getpid(),os.sysconf('SC_CLK_TCK'),info,disks,graphics()]
 
 def control(pid,start,action):
     if pid<=1 or pid==os.getpid(): raise ValueError('Защищённый процесс')
