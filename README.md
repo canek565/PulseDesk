@@ -5,15 +5,15 @@
 Поиск и сортировка процессов, сигналы STOP, CONT, TERM и KILL, установка nice 10, запуск программ, графики ЦП, памяти, сети и дисков за 60 отсчётов. Журнал времени ЦП ведётся с запуска приложения. Есть сворачиваемая панель, светлая и тёмная темы, анимация переходов и значок StatusNotifierItem для KDE. Закрытие окна завершает программу.
 
 ## Установка
-Скачайте один пакет из [релиза](https://github.com/canek565/PulseDesk/releases/tag/v1.0.3) и выполните соответствующую команду в папке загрузки.
+Скачайте один пакет из [релиза](https://github.com/canek565/PulseDesk/releases/tag/v1.0.4) и выполните соответствующую команду в папке загрузки.
 
 Debian / Ubuntu
 ```sh
-sudo apt install ./pulsedesk_1.0.3-1_all.deb
+sudo apt install ./pulsedesk_1.0.4-1_all.deb
 ```
 Arch / CachyOS
 ```sh
-sudo pacman -U ./pulsedesk-1.0.3-1-any.pkg.tar.zst
+sudo pacman -U ./pulsedesk-1.0.4-1-any.pkg.tar.zst
 ```
 Flatpak x86_64 с GNOME Platform 50
 ```sh

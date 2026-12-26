@@ -56,12 +56,26 @@ def sample():
             for i in range(2): net[i]+=int(values.split()[8*i])
     disk=[0,0]
     disks={}
+    models={}
+    labels={}
+    raw=query(['lsblk','-J','-l','-o','KNAME,PKNAME,TYPE,MODEL,LABEL,PARTLABEL,FSTYPE,MOUNTPOINTS'])
+    for part in json.loads(raw or '{}').get('blockdevices',[]):
+        key=part['kname']
+        if part['type']=='disk':
+            models[key]=(part['model'] or '').strip()
+        elif part['type']=='part':
+            key=part['pkname']
+        else:continue
+        label=part['label'] or (part['partlabel'] if part['fstype'] else None)
+        if '/' in (part.get('mountpoints') or []):label='Системный диск'
+        if label and label!='ARCHISO_EFI' and label not in labels.setdefault(key,[]):
+            labels[key].append(label)
     for line in read('/proc/diskstats').splitlines():
         cols=line.split()
         path=Path('/sys/block',cols[2])
         if (path/'device').exists() and not cols[2].startswith('sr'):
             kind='USB' if '/usb' in str(path.resolve()) else ('HDD' if field(path/'queue/rotational')=='1' else 'SSD')
-            disks[cols[2]]=[field(path/'device/model') or cols[2],kind,int(field(path/'size','0'))/2**21,int(cols[5])*512,int(cols[9])*512,int(cols[12])]
+            disks[cols[2]]=[models.get(cols[2]) or field(path/'device/model') or cols[2],kind,int(field(path/'size','0'))/2**21,int(cols[5])*512,int(cols[9])*512,int(cols[12]),labels.get(cols[2],[])]
             for i in range(2): disk[i]+=int(cols[5+i*4])*512
     rows=[]
     threads=0

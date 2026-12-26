@@ -149,7 +149,7 @@ class Window(G.ApplicationWindow):
         anim.set_active(True)
         anim.connect('toggled',lambda b:self.stack.set_transition_duration(240 if b.get_active() else 0))
         self.pages[7].add(anim)
-        self.pages[7].add(G.Label(label='PulseDesk 1.0.3  ·  Обновление раз в секунду',xalign=0))
+        self.pages[7].add(G.Label(label='PulseDesk 1.0.4  ·  Обновление раз в секунду',xalign=0))
         self.startup=[]
         import tray
         tray.register(self,ID)
@@ -265,7 +265,7 @@ class Window(G.ApplicationWindow):
         self.side=box(True)
         scroll=G.ScrolledWindow()
         scroll.set_policy(G.PolicyType.NEVER,G.PolicyType.AUTOMATIC)
-        scroll.set_size_request(255,180)
+        scroll.set_size_request(282,180)
         scroll.add(self.side)
         pane.add(scroll)
         self.names=['ЦП','Память','Ethernet / сеть','Диски']
@@ -307,7 +307,7 @@ class Window(G.ApplicationWindow):
             chart.set_size_request(62,48)
             chart.connect('draw',self.draw,i)
             line.add(chart)
-            label=G.Label(xalign=0,ellipsize=3,max_width_chars=21)
+            label=G.Label(xalign=0,ellipsize=3,max_width_chars=26)
             line.pack_start(label,True,True,0)
             b.add(line)
             self.side.add(b)
@@ -323,14 +323,14 @@ class Window(G.ApplicationWindow):
             self.cards(keys)
         self.extra={}
         for j,(key,record) in enumerate(disks.items()):
-            name,kind,size,rd,wr,ms=record
+            name,kind,size,rd,wr,ms,labels=record
             prev=old[11].get(key,record)
             busy=min(100,max(0,(ms-prev[5])/(10*dt)))
             speeds=[max(0,(record[n]-prev[n])/dt/2**20) for n in (3,4)]
             info=f'Активное время   {busy:.1f} %       Ёмкость   {size:.1f} ГиБ\n\nЧтение   {speeds[0]:.2f} МиБ/с       Запись   {speeds[1]:.2f} МиБ/с'
-            self.extra[4+j]=(f'Диск {j} ({key})',name,busy,'%',info,kind)
+            self.extra[4+j]=(f'Диск {j} ({key})',name,busy,'%',info,kind,labels)
         for j,(key,(name,val,unit,info)) in enumerate(gpus.items()):
-            self.extra[4+len(disks)+j]=(f'ГП {j}',name,val,unit,info,name.replace('NVIDIA GeForce ','').replace('Intel UHD Graphics ','Intel UHD '))
+            self.extra[4+len(disks)+j]=(f'ГП {j}',name,val,unit,info,name.replace('NVIDIA GeForce ','').replace('Intel UHD Graphics ','Intel UHD '),[])
         for i,record in self.extra.items():self.history[i].append(record[2] or 0)
 
     def graph_icon(self,w,c):
@@ -353,9 +353,10 @@ class Window(G.ApplicationWindow):
         model,ghz,cores,threads,up=d[10]
         for i,label,chart in self.charts:
             if i>=4:
-                title,name,val,unit,info,short=self.extra[i]
+                title,name,val,unit,info,short,labels=self.extra[i]
                 text=(f'{val:.1f} {unit}' if title.startswith('Диск') else f'{val:.0f} {unit}') if val is not None else 'нет данных'
-                label.set_text(f'{title}\n{short}\n{text}' if unit!='%' or title.startswith('ГП') else f'{title}\n{short}   {text}')
+                caption='\n'.join(labels) or name
+                label.set_text(f'{title}\n{short}\n{text}' if unit!='%' or title.startswith('ГП') else f'{caption}\n{title}   {short}   {text}')
                 label.set_tooltip_text(name)
                 chart.queue_draw()
                 continue
@@ -364,7 +365,8 @@ class Window(G.ApplicationWindow):
             chart.queue_draw()
         i=self.metric
         if i>=4:
-            title,name,val,unit,info,short=self.extra[i]
+            title,name,val,unit,info,short,labels=self.extra[i]
+            if labels:info='Тома   '+', '.join(labels)+'\n'+info
             self.heading.set_text(title)
             self.modelname.set_text(name)
             self.modelname.set_tooltip_text(name)
