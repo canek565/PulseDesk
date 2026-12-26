@@ -84,6 +84,7 @@ class Window(G.ApplicationWindow):
         self.titlebar=G.Label(name='title')
         top.add(self.titlebar)
         self.search=G.SearchEntry(placeholder_text='Имя, PID или пользователь')
+        self.search.set_size_request(400,-1)
         self.search.connect('search-changed',lambda *_:self.render())
         top.pack_end(button('＋ Запустить новую задачу',self.launch),False,False,0)
         header.set_custom_title(self.search)
@@ -149,7 +150,7 @@ class Window(G.ApplicationWindow):
         anim.set_active(True)
         anim.connect('toggled',lambda b:self.stack.set_transition_duration(240 if b.get_active() else 0))
         self.pages[7].add(anim)
-        self.pages[7].add(G.Label(label='PulseDesk 1.0.6  ·  Обновление раз в секунду',xalign=0))
+        self.pages[7].add(G.Label(label='PulseDesk 1.0.7  ·  Обновление раз в секунду',xalign=0))
         self.startup=[]
         import tray
         tray.register(self,ID)
