@@ -40,6 +40,8 @@ def table(types,labels):
 class Window(G.ApplicationWindow):
     def __init__(self,app):
         super().__init__(application=app,title='PulseDesk — Диспетчер задач')
+        visual=self.get_screen().get_rgba_visual()
+        if visual:self.set_visual(visual)
         self.set_icon_name(ID if flat else "pulsedesk")
         png=Path(__file__).parent.parent/"icons/hicolor/128x128/apps"/(ID+".png")
         if updater.supported():png=updater.ROOT.parent/"icons/hicolor/128x128/apps"/(ID+".png")
@@ -157,7 +159,7 @@ class Window(G.ApplicationWindow):
         anim.set_active(True)
         anim.connect('toggled',lambda b:self.stack.set_transition_duration(240 if b.get_active() else 0))
         self.pages[7].add(anim)
-        self.pages[7].add(G.Label(label='PulseDesk 1.2.0  ·  Обновление раз в секунду',xalign=0))
+        self.pages[7].add(G.Label(label='PulseDesk 1.3.0  ·  Обновление раз в секунду',xalign=0))
         self.setup_features(top)
         settings_page=self.pages[7]
         self.stack.remove(settings_page)
@@ -614,7 +616,7 @@ class Window(G.ApplicationWindow):
             u[2]+=rss
             if not flat and pid==os.getpid():name="PulseDesk"
             rows.append([name,pid,user,round(load,2),round(rss,1),dict(R=tr('Работает'),S=tr('Ожидание'),T=tr('Пауза'),Z=tr('Зомби'),I=tr('Простой'),D=tr('Ввод-вывод')).get(state,state),nice,start])
-        self.data={0:[r+speeds[f"{r[1]}:{r[7]}"]+[float(self.gpu.get(str(r[1]),-1))] for r in rows],2:[[k,round(v,2)] for k,v in self.totals.items()],3:[[a,tr(b),c] for a,b,c in self.startup],5:rows,4:[[k,n,round(c,2),round(m,1)] for k,(n,c,m) in users.items()],6:[[r[0],r[2],r[3]] for r in services if len(r)>=4]}
+        self.data={0:[r+speeds[f"{r[1]}:{r[7]}"]+[float(max(self.gpu.get(str(r[1]),-1),self.drm_gpu.get(str(r[1]),-1)))] for r in rows],2:[[k,round(v,2)] for k,v in self.totals.items()],3:[[a,tr(b),c] for a,b,c in self.startup],5:rows,4:[[k,n,round(c,2),round(m,1)] for k,(n,c,m) in users.items()],6:[[r[0],r[2],r[3]] for r in services if len(r)>=4]}
         self.prev=d
         self.refresh()
         self.update_hardware(d,old)
@@ -710,6 +712,9 @@ class Window(G.ApplicationWindow):
                     if time.monotonic()>=self.next_smart:
                         self.smart=backend('smart')
                         self.next_smart=time.monotonic()+60
+                    snapshot=backend('drm_stats')
+                    self.drm_gpu=monitor.drm_load(self.drm_previous,snapshot)
+                    self.drm_previous=snapshot
                     if self.prev and any('NVIDIA' in g[0] for g in self.prev[12].values()):
                         self.gpu=backend('gpu_tasks')
                 except Exception:self.gpu={}
@@ -740,6 +745,126 @@ class Window(G.ApplicationWindow):
                 note.set_body(f'{title}   {val:.1f} {unit}')
                 self.get_application().send_notification(key,note)
                 self.notified[key]=now
+
+    def desktop_controls(self):
+        self.blur=None
+        self.glass=G.CssProvider()
+        G.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),self.glass,850)
+        self.connect('map-event',lambda *_:GLib.idle_add(self.set_glass) and False)
+        self.connect('unmap-event',self.release_effect)
+        self.pages[7].add(button('Ctrl+Shift+Esc  ·  KDE / GNOME',self.assign_shortcut))
+        self.pages[7].add(button('Прозрачность и размытие',self.effects))
+        self.drm_previous=None
+        self.drm_gpu={}
+
+    def release_effect(self,*args):
+        if self.blur and self.blur.effect:
+            self.blur.marshal(self.blur.effect,0,None,1,1)
+            self.blur.effect=None
+        return False
+
+    def assign_shortcut(self):
+        try:self.alert(backend('shortcut'))
+        except Exception as e:self.alert(e)
+
+    def set_glass(self):
+        level=self.options.get('transparent',0)
+        blur=self.options.get('blur',False)
+        self.glass.load_from_data(('window.background, #nav, treeview.view, viewport {background-color:alpha(@theme_bg_color,%.2f);}'%(1-level/100) if level else '').encode())
+        self.set_opacity(1-level/400)
+        if self.get_mapped() and (self.blur or blur):
+            try:
+                if self.blur is None and 'wayland' in type(self.get_display()).__name__.lower():
+                    import tray
+                    self.blur=tray.WaylandBlur(self)
+                self.blur_active=bool(self.blur and self.blur.apply(blur))
+            except Exception:self.blur_active=False
+        return False
+
+    def effects(self):
+        d=G.Dialog(title=tr('Прозрачность и размытие'),transient_for=self,modal=True)
+        area=d.get_content_area()
+        area.set_spacing(12)
+        area.set_border_width(18)
+        scale=G.Scale.new_with_range(G.Orientation.HORIZONTAL,0,40,1)
+        scale.set_size_request(360,-1)
+        scale.set_value(self.options.get('transparent',0))
+        toggle=G.CheckButton(label=tr('Размытие')+' · Wayland')
+        toggle.set_active(self.options.get('blur',False))
+        note=G.Label()
+        def update(*args):
+            self.options['blur']=toggle.get_active()
+            if toggle.get_active() and not scale.get_value() and args and args[0]==toggle:
+                scale.set_value(20)
+            self.save_option('transparent',int(scale.get_value()))
+            self.set_glass()
+            note.set_text('ext_background_effect_v1 · '+tr('Нет данных') if toggle.get_active() and not getattr(self,'blur_active',False) else '')
+        scale.connect('value-changed',update)
+        toggle.connect('toggled',update)
+        for item in (G.Label(label=tr('Прозрачность')+' %',xalign=0),scale,toggle,note):area.add(item)
+        d.add_button('OK',1)
+        d.show_all()
+        d.run()
+        d.destroy()
+
+    def fps_window(self):
+        w=G.Window(title='PulseDesk · FPS',transient_for=self,destroy_with_parent=True)
+        w.set_default_size(630,370)
+        content=box(True)
+        content.set_border_width(18)
+        w.add(content)
+        info=G.Label(xalign=0,ellipsize=3)
+        info.set_name('title')
+        content.add(info)
+        chart=G.DrawingArea()
+        chart.set_size_request(400,145)
+        content.pack_start(chart,True,True,0)
+        summary=G.Label(xalign=0)
+        content.add(summary)
+        content.add(G.Label(label='Vulkan · MangoHud     Shift + F2   →   30 s      ~/.cache/pulsedesk/fps',xalign=0))
+        line=box()
+        entry=G.Entry(placeholder_text=tr('Команда и аргументы'))
+        line.pack_start(entry,True,True,0)
+        def launch(mode):
+            try:
+                result=backend('fps_launch',entry.get_text(),mode)
+                if mode=='steam':
+                    G.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(result,-1)
+                    steam.set_label('✓ Steam')
+            except Exception as e:self.alert(e)
+        line.add(button(tr('Запустить'),lambda:launch('game')))
+        steam=button(tr('Копировать для Steam'),lambda:launch('steam'))
+        line.add(steam)
+        content.add(line)
+        values=[]
+        def plot(area,c):
+            width,height=area.get_allocated_width(),area.get_allocated_height()
+            peak=max([60]+values)
+            c.set_source_rgba(.2,.55,.9,.22)
+            for j in range(11):
+                c.move_to(0,height*j/10)
+                c.line_to(width,height*j/10)
+            c.stroke()
+            c.set_line_width(2)
+            c.set_source_rgb(.1,.68,.68)
+            for j,v in enumerate(values):
+                c.line_to(width*j/max(1,len(values)-1),height*(1-v/peak))
+            c.stroke()
+        chart.connect('draw',plot)
+        def refresh():
+            if not w.get_visible():return False
+            try:
+                name,frames,age=backend('fps_read')
+                values[:]=frames
+                info.set_text(name or tr('Нет данных'))
+                if values:
+                    summary.set_text(f'{values[-1]:.1f} FPS    ·    min {min(values):.1f}    ·    Ø {sum(values)/len(values):.1f}    ·    max {max(values):.1f}    ·    {age} s')
+                chart.queue_draw()
+            except Exception as e:info.set_text(str(e))
+            return True
+        w.show_all()
+        refresh()
+        GLib.timeout_add(1000,refresh)
 
     def preferences(self):
         d=G.Dialog(title=tr('Уведомления и графики'),transient_for=self,modal=True)
@@ -849,7 +974,9 @@ class Window(G.ApplicationWindow):
         controls=box()
         controls.add(button('Оборудование и датчики',lambda:self.panel('hardware')))
         controls.add(button('История нагрузки',self.timeline_window))
+        controls.add(button('FPS',self.fps_window))
         self.pages[1].add(controls)
+        self.desktop_controls()
         self.pages[7].add(button('Уведомления и графики',self.preferences))
         self.updates=G.CheckButton(label='Проверять обновления при запуске')
         self.updates.set_active(self.options.get('updates',False))

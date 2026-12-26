@@ -70,8 +70,20 @@ Piasek|Lód|Sakura|Zachód|Kontrast
 Kum|Buz|Sakura|Gün batımı|Kontrast
 沙色|冰蓝|樱花|日落|高对比度
 砂|氷|桜|夕焼け|コントラスト"""
+effects="""Прозрачность и размытие|Прозрачность|Размытие|Копировать для Steam
+Transparency and blur|Transparency|Blur|Copy for Steam
+Прозорість і розмиття|Прозорість|Розмиття|Копіювати для Steam
+Transparenz und Unschärfe|Transparenz|Unschärfe|Für Steam kopieren
+Transparencia y desenfoque|Transparencia|Desenfoque|Copiar para Steam
+Transparence et flou|Transparence|Flou|Copier pour Steam
+Trasparenza e sfocatura|Trasparenza|Sfocatura|Copia per Steam
+Transparência e desfoque|Transparência|Desfoque|Copiar para Steam
+Przezroczystość i rozmycie|Przezroczystość|Rozmycie|Kopiuj dla Steam
+Saydamlık ve bulanıklık|Saydamlık|Bulanıklık|Steam için kopyala
+透明度和模糊|透明度|模糊|复制到 Steam
+透明度とぼかし|透明度|ぼかし|Steam 用にコピー"""
 tables=[{} for _ in languages]
-for block in (primary,secondary,features,extra,palette_names):
+for block in (primary,secondary,features,extra,palette_names,effects):
     rows=[line.split('|') for line in block.splitlines()]
     assert len(rows)==len(tables)
     for i,row in enumerate(rows):

@@ -175,6 +175,137 @@ def process_tree(pid,start):
         todo.extend(k for k,v in nodes.items() if v[0]==current)
     return found
 
+def drm_stats():
+    """One entry per DRM client. Driver counters measure cumulative busy ns."""
+    clients={}
+    for proc in Path('/proc').glob('[0-9]*'):
+        try:
+            if proc.stat().st_uid!=os.getuid():continue
+            for fd in (proc/'fd').iterdir():
+                try:
+                    if not os.readlink(fd).startswith('/dev/dri/'):continue
+                    text=field(proc/'fdinfo'/fd.name)
+                    driver=re.search(r'drm-driver:\s+(\S+)',text)
+                    client=re.search(r'drm-client-id:\s+(\d+)',text)
+                    pci=re.search(r'drm-pdev:\s+(\S+)',text)
+                    if not client or not driver or driver[1] not in ('amdgpu','i915','xe'):continue
+                    key=(pci[1] if pci else os.readlink(fd))+':'+client[1]
+                    if key in clients:continue
+                    counters=dict(re.findall(r'(?m)^drm-(engine-[\w-]+|cycles-[\w-]+|total-cycles-[\w-]+):\s+(\d+)',text))
+                    if counters:clients[key]=[proc.name,{k:int(v) for k,v in counters.items()}]
+                except OSError:continue
+        except OSError:continue
+    return [time.monotonic(),clients]
+
+def drm_load(before,after):
+    result={}
+    if not before:return result
+    dt=(after[0]-before[0])*1e9
+    if dt<=0:return result
+    for key,(pid,now) in after[1].items():
+        if key not in before[1] or before[1][key][0]!=pid:continue
+        old=before[1][key][1]
+        values=[]
+        for k,v in now.items():
+            if k not in old or old[k]>v:continue
+            if k.startswith('engine-') and not k.startswith('engine-capacity-'):
+                values.append((v-old[k])/dt/max(1,now.get(k.replace('engine-','engine-capacity-'),1)))
+            elif k.startswith('cycles-') and 'total-'+k in old and 'total-'+k in now:
+                total=now['total-'+k]-old['total-'+k]
+                if total>0:values.append((v-old[k])/total)
+        if values:result[pid]=min(100,result.get(pid,0)+100*max(values))
+    return result
+
+def fps_dir():
+    return Path.home()/'.cache/pulsedesk/fps'
+
+def fps_read():
+    import csv
+    files=[f for f in fps_dir().glob('*.csv') if not f.name.endswith('_summary.csv') and not f.is_symlink()]
+    if not files:return ['',[],0]
+    path=max(files,key=lambda p:p.stat().st_mtime)
+    with path.open(errors='replace') as stream:
+        rows=csv.reader(stream)
+        for row in rows:
+            if row and row[0].strip().lower()=='fps':break
+        values=[]
+        for row in rows:
+            try:
+                value=float(row[0])
+                if 0<=value<100000:values.append(value)
+            except (IndexError,ValueError):pass
+            if len(values)>=36000:break
+    return [path.stem,values[-600:],int(time.time()-path.stat().st_mtime)]
+
+def fps_launch(command,launch):
+    import shlex,shutil
+    folder=fps_dir()
+    folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+    env={'MANGOHUD':'1','MANGOHUD_CONFIG':f'fps_only,log_interval=250,log_duration=30,output_folder={folder}'}
+    local=Path.home()/'.local/share/pulsedesk-mango'
+    if not shutil.which('mangohud') and local.is_dir():
+        env['XDG_DATA_DIRS']=str(local/'share')+':'+os.environ.get('XDG_DATA_DIRS','/usr/local/share:/usr/share')
+        env['LD_LIBRARY_PATH']=str(local/'lib')+(':'+os.environ['LD_LIBRARY_PATH'] if os.environ.get('LD_LIBRARY_PATH') else '')
+    if launch=='steam':return ' '.join(k+'='+shlex.quote(v) for k,v in env.items())+' %command%'
+    args=shlex.split(command)
+    if not args:raise ValueError('Vulkan command')
+    subprocess.Popen(args,env={**os.environ,**env},start_new_session=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    return True
+
+def shortcut():
+    import shutil
+    desktop=os.environ.get('XDG_CURRENT_DESKTOP','').lower()
+    command=str(Path.home()/'.local/bin/pulsedesk')
+    if not Path(command).exists():command=shutil.which('pulsedesk') or 'flatpak run io.github.canek565.PulseDesk'
+    if 'kde' in desktop:
+        base=['busctl','--user','call','org.kde.kglobalaccel','/kglobalaccel','org.kde.KGlobalAccel']
+        action='io.github.canek565.PulseDesk.desktop'
+        state=query(base+['getGlobalShortcutsByKey','i','117440512'])
+        if action in state:return 'OK'
+        if state!='a(ssssssaiai) 0':return '⚠ Ctrl+Shift+Esc · KDE'
+        folder=Path.home()/'.local/share/kglobalaccel'
+        folder.mkdir(exist_ok=True,parents=True)
+        dest=folder/action
+        content='[Desktop Entry]\nType=Application\nName=PulseDesk\nIcon=io.github.canek565.PulseDesk\nExec='+command+'\nX-KDE-Shortcuts=Ctrl+Shift+Esc\n'
+        if dest.exists() and dest.read_text()!=content:return '⚠ KDE'
+        if not dest.exists():
+            with dest.open('x') as out:out.write(content)
+            dest.chmod(0o755)
+        query(['kbuildsycoca6'])
+        args=['4',action,'_launch','PulseDesk','PulseDesk']
+        state=query(base+['getGlobalShortcutsByKey','i','117440512'])
+        if state=='a(ssssssaiai) 0':
+            query(base+['doRegister','as']+args)
+            query(base+['setShortcut','asaiu']+args+['1','117440512','6'])
+        return ('✓ ' if action in query(base+['getGlobalShortcutsByKey','i','117440512']) else '⚠ ')+'KDE · Ctrl+Shift+Esc'
+    if 'gnome' in desktop:
+        from gi.repository import Gio
+        parent=Gio.Settings.new('org.gnome.settings-daemon.plugins.media-keys')
+        paths=list(parent.get_strv('custom-keybindings'))
+        path='/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/pulsedesk/'
+        key='<Control><Shift>Escape'
+        def matches(value):
+            return value.lower().replace('<primary>','<control>') in ('<control><shift>escape','<shift><control>escape')
+        schema='org.gnome.settings-daemon.plugins.media-keys.custom-keybinding'
+        for other in paths:
+            b=Gio.Settings.new_with_path(schema,other)
+            if matches(b.get_string('binding')):return 'OK' if other==path else '⚠ GNOME'
+        for name in ['org.gnome.desktop.wm.keybindings','org.gnome.shell.keybindings','org.gnome.mutter.keybindings','org.gnome.settings-daemon.plugins.media-keys']:
+            if not Gio.SettingsSchemaSource.get_default().lookup(name,True):continue
+            settings=Gio.Settings.new(name)
+            for item in settings.list_keys():
+                value=settings.get_value(item)
+                if value.get_type_string()=='as' and any(matches(v) for v in value.unpack()):return '⚠ '+item
+        b=Gio.Settings.new_with_path(schema,path)
+        if path in paths:return '⚠ GNOME'
+        b.set_string('name','PulseDesk')
+        b.set_string('command',command)
+        b.set_string('binding',key)
+        parent.set_strv('custom-keybindings',paths+[path])
+        Gio.Settings.sync()
+        return 'GNOME · Ctrl+Shift+Esc'
+    return '⚠ KDE / GNOME'
+
 def latest():
     import urllib.request
     request=urllib.request.Request(f'https://github.com/canek565/PulseDesk/releases/latest?check={int(time.time())}',method='HEAD')
@@ -266,6 +397,7 @@ def startup():
 if __name__=='__main__':
     op,*args=sys.argv[1:]
     if op=='sample': print(json.dumps(sample()))
+    elif op in ('drm_stats','fps_read','fps_launch','shortcut'):print(json.dumps(globals()[op](*args)))
     elif op=='smart': print(json.dumps(smart()))
     elif op=='gpu_tasks': print(json.dumps(gpu_tasks()))
     elif op=='process_tree': print(json.dumps(process_tree(*args)))

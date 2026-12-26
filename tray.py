@@ -43,3 +43,77 @@ def register(window,icon):
         for signal in ['NewIcon','NewTitle']:
             bus.emit_signal(None,'/StatusNotifierItem','org.kde.StatusNotifierItem',signal,None)
     window.update_tray=update
+
+class WaylandBlur:
+    """Optional ext_background_effect_v1 on the existing GTK Wayland surface."""
+    def __init__(self,window):
+        import ctypes as ct
+        from ctypes import c_void_p as ptr,c_uint32 as uint,c_char_p as string,c_int
+        self.window=window
+        self.ptr=ptr
+        self.ct=ct
+        class Message(ct.Structure):
+            _fields_=[('name',string),('signature',string),('types',ptr)]
+        class Interface(ct.Structure):
+            _fields_=[('name',string),('version',c_int),('count',c_int),('requests',ct.POINTER(Message)),('events',c_int),('signals',ct.POINTER(Message))]
+        self.wl=wl=ct.CDLL('libwayland-client.so.0')
+        gdk=ct.CDLL('libgdk-3.so.0')
+        def native(lib,name,args,result):
+            f=getattr(lib,name)
+            f.argtypes=args
+            f.restype=result
+            return f
+        self.marshal=native(wl,'wl_proxy_marshal_flags',[ptr,uint,ptr,uint,uint],ptr)
+        self.destroy=native(wl,'wl_proxy_destroy',[ptr],None)
+        self.listener=native(wl,'wl_proxy_add_listener',[ptr,ptr,ptr],c_int)
+        self.roundtrip=native(wl,'wl_display_roundtrip',[ptr],c_int)
+        self.surface=native(gdk,'gdk_wayland_window_get_wl_surface',[ptr],ptr)
+        self.display=native(gdk,'gdk_wayland_display_get_wl_display',[ptr],ptr)(hash(window.get_display()))
+        self.interfaces={}
+        for key in ('wl_registry','wl_compositor','wl_region','wl_surface'):
+            self.interfaces[key]=Interface.in_dll(wl,key+'_interface')
+        self.effect_type=Interface(b'ext_background_effect_surface_v1',1,2,
+            (Message*2)(Message(b'destroy',b'',None),Message(b'set_blur_region',b'?o',None)),0,None)
+        self.manager_type=Interface(b'ext_background_effect_manager_v1',1,2,
+            (Message*2)(Message(b'destroy',b'',None),Message(b'get_background_effect',b'no',None)),
+            1,(Message*1)(Message(b'capabilities',b'u',None)))
+        self.interfaces['ext_background_effect_manager_v1']=self.manager_type
+        self.objects={}
+        self.capability=0
+        self.effect=None
+        def registry_event(data,registry,name,kind,version):
+            key=kind.decode()
+            if key in ('wl_compositor','ext_background_effect_manager_v1') and key not in self.objects:
+                obj=self.marshal(registry,0,ct.byref(self.interfaces[key]),1,0,uint(name),string(kind),uint(1),ptr())
+                self.objects[key]=obj
+                if key!='wl_compositor':self.listener(obj,self.events,None)
+        def callbacks(*funcs):
+            self.refs.extend(funcs)
+            return (ptr*len(funcs))(*(ct.cast(f,ptr) for f in funcs))
+        self.refs=[]
+        self.events=callbacks(ct.CFUNCTYPE(None,ptr,ptr,uint)(lambda d,o,n:setattr(self,'capability',n)))
+        self.registry_events=callbacks(ct.CFUNCTYPE(None,ptr,ptr,uint,string,uint)(registry_event),ct.CFUNCTYPE(None,ptr,ptr,uint)(lambda *args:None))
+        registry=self.marshal(self.display,1,ct.byref(self.interfaces['wl_registry']),1,0,ptr())
+        self.listener(registry,self.registry_events,None)
+        self.roundtrip(self.display)
+        self.roundtrip(self.display)
+        self.destroy(registry)
+
+    def apply(self,on):
+        if not self.capability&1:return False
+        surface=self.surface(hash(self.window.get_window()))
+        if not surface:return False
+        if self.effect and surface!=self.last_surface:
+            self.marshal(self.effect,0,None,1,1)
+            self.effect=None
+        if not self.effect:
+            self.effect=self.marshal(self.objects['ext_background_effect_manager_v1'],1,self.ct.byref(self.effect_type),1,0,self.ptr(),self.ptr(surface))
+            self.last_surface=surface
+        region=None
+        if on:
+            region=self.marshal(self.objects['wl_compositor'],1,self.ct.byref(self.interfaces['wl_region']),1,0,self.ptr())
+            self.marshal(region,1,None,1,0,0,0,32768,32768)
+        self.marshal(self.effect,1,None,1,0,self.ptr(region))
+        if region:self.marshal(region,0,None,1,1)
+        self.window.queue_draw()
+        return True

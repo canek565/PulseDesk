@@ -24,4 +24,19 @@ class MonitorTests(unittest.TestCase):
     def test_cpu(self):
         self.assertTrue(monitor.hardware()[1])
 
+
+class GraphicsTests(unittest.TestCase):
+    def test_amd_and_intel(self):
+        before=[1,{'a':['5',{'engine-gfx':0}],'b':['6',{'cycles-rcs':10,'total-cycles-rcs':100}]}]
+        after=[2,{'a':['5',{'engine-gfx':340000000}],'b':['6',{'cycles-rcs':50,'total-cycles-rcs':300}]}]
+        self.assertEqual(monitor.drm_load(before,after),{'5':34,'6':20})
+        self.assertFalse(monitor.drm_load(None,after))
+        after[1]['a'][0]='7'
+        self.assertNotIn('7',monitor.drm_load(before,after))
+
+    def test_fps(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(monitor,'fps_dir',return_value=Path(tmp)):
+            (Path(tmp)/'test.csv').write_text('system\nfps,frametime\n60.5,16\n30,33\n')
+            (Path(tmp)/'test_summary.csv').write_text('fps\n0')
+            self.assertEqual(monitor.fps_read()[1],[60.5,30])
 if __name__=='__main__':unittest.main()
