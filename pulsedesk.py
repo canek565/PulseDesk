@@ -149,7 +149,7 @@ class Window(G.ApplicationWindow):
         anim.set_active(True)
         anim.connect('toggled',lambda b:self.stack.set_transition_duration(240 if b.get_active() else 0))
         self.pages[7].add(anim)
-        self.pages[7].add(G.Label(label='PulseDesk 1.0.2  ·  Обновление раз в секунду',xalign=0))
+        self.pages[7].add(G.Label(label='PulseDesk 1.0.3  ·  Обновление раз в секунду',xalign=0))
         self.startup=[]
         import tray
         tray.register(self,ID)
@@ -161,11 +161,24 @@ class Window(G.ApplicationWindow):
     def process_table(self):
         from gi.repository import Gio
         self.icons={'pulsedesk':Gio.ThemedIcon.new(ID)}
-        for app in Gio.AppInfo.get_all():
-            if app.get_icon() and app.get_executable() and app.should_show():
-                for name in [Path(app.get_executable()).name,(app.get_id() or '').replace('.desktop','').split('.')[-1],app.get_name()]:
-                    if name and name not in ('env','flatpak','python3','sh','bash'):
-                        self.icons[name.lower()[:15]]=app.get_icon()
+        scores={'pulsedesk':100}
+        for app in sorted(Gio.AppInfo.get_all(),key=lambda a:a.get_id() or ''):
+            if not (app.get_icon() and app.get_executable() and app.should_show()):
+                continue
+            desktop=(app.get_id() or '').lower()
+            stem=desktop[:-8] if desktop.endswith('.desktop') else desktop
+            exe=Path(app.get_executable()).name.lower()
+            # Game shortcuts can share the launcher's executable.
+            candidates=[(exe,1),(app.get_name().lower(),2),(stem.split('.')[-1],3),(stem,4)]
+            for name,score in candidates:
+                if not name or name in ('env','flatpak','python3','sh','bash'):
+                    continue
+                key=name[:15]
+                if score>scores.get(key,0):
+                    self.icons[key]=app.get_icon()
+                    scores[key]=score
+        if 'steam' in self.icons:
+            self.icons['steamwebhelper']=self.icons['steam']
         self.fallback=Gio.ThemedIcon.new('application-x-executable')
         self.model=G.TreeStore(str,int,str,float,float,str,int,str,Gio.Icon)
         v=G.TreeView(model=self.model)

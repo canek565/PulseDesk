@@ -1,5 +1,5 @@
 pkgname=pulsedesk
-pkgver=1.0.2
+pkgver=1.0.3
 pkgrel=1
 pkgdesc='GTK task manager for Linux'
 arch=('any')
