@@ -121,6 +121,60 @@ def toggle_startup(name,enabled):
     os.chmod(tmp.name,source.stat().st_mode & 0o755)
     os.replace(tmp.name,dest)
 
+def smart():
+    records={}
+    for block in re.split(r'(?m)^/org/freedesktop/UDisks2/',query(['udisksctl','dump']))[1:]:
+        key,_,rest=block.partition(':')
+        records[key]=dict(re.findall(r'(?m)^ +([A-Za-z]+):[ \t]+([^\n]+)',rest))
+    result={}
+    for key,fields in records.items():
+        if not key.startswith('block_devices/'):continue
+        drive=fields.get('Drive','').strip("' ").split('/UDisks2/')[-1]
+        info=records.get(drive,{})
+        if info.get('SmartEnabled')!='true':continue
+        try:
+            temp=float(info.get('SmartTemperature','0'))-273.15
+            hours=int(info.get('SmartPowerOnSeconds','0'))//3600
+            updated=int(info.get('SmartUpdated','0'))
+            if updated:
+                result[key.split('/')[-1]]=[round(temp) if temp>0 else None,hours,info.get('SmartFailing','unknown'),updated]
+        except ValueError:continue
+    return result
+
+def gpu_tasks():
+    try:
+        out=subprocess.check_output(['nvidia-smi','pmon','-s','u','-c','2'],timeout=4,text=True,stderr=subprocess.DEVNULL)
+    except (OSError,subprocess.SubprocessError):return {}
+    values={}
+    for line in out.splitlines():
+        parts=line.split()
+        if len(parts)>4 and parts[1].isdigit() and parts[3].isdigit():
+            values[parts[1]]=max(values.get(parts[1],0),int(parts[3]))
+    return values
+
+def process_tree(pid,start):
+    pid=int(pid)
+    if pid<=1:raise ValueError('Protected PID')
+    nodes={}
+    for path in Path('/proc').glob('[0-9]*'):
+        try:
+            name,tail=read(path/'stat').rsplit(')',1)
+            parts=tail.split()
+            nodes[int(path.name)]=(int(parts[1]),parts[19],name.split('(',1)[1])
+        except (OSError,ValueError,IndexError):continue
+    if pid not in nodes or nodes[pid][1]!=start:raise ProcessLookupError(pid)
+    todo=[pid]
+    found=[]
+    seen=set()
+    while todo:
+        current=todo.pop()
+        if current in seen:continue
+        seen.add(current)
+        parent,stamp,name=nodes[current]
+        found.append([current,stamp,name,parent])
+        todo.extend(k for k,v in nodes.items() if v[0]==current)
+    return found
+
 def latest():
     import urllib.request
     request=urllib.request.Request(f'https://github.com/canek565/PulseDesk/releases/latest?check={int(time.time())}',method='HEAD')
@@ -212,6 +266,9 @@ def startup():
 if __name__=='__main__':
     op,*args=sys.argv[1:]
     if op=='sample': print(json.dumps(sample()))
+    elif op=='smart': print(json.dumps(smart()))
+    elif op=='gpu_tasks': print(json.dumps(gpu_tasks()))
+    elif op=='process_tree': print(json.dumps(process_tree(*args)))
     elif op=='latest':print(json.dumps(latest()))
     elif op=='executable':print(json.dumps(executable(*args)))
     elif op=='toggle_startup':toggle_startup(*args)

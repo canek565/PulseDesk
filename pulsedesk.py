@@ -4,7 +4,7 @@ from pathlib import Path
 from collections import deque, defaultdict
 gi.require_version('Gtk','3.0')
 from gi.repository import Gtk as G, GLib, Gdk
-import monitor, languages
+import monitor, languages, time, updater, timeline
 from languages import tr
 
 ID='io.github.canek565.PulseDesk'
@@ -42,6 +42,7 @@ class Window(G.ApplicationWindow):
         super().__init__(application=app,title='PulseDesk — Диспетчер задач')
         self.set_icon_name(ID if flat else "pulsedesk")
         png=Path(__file__).parent.parent/"icons/hicolor/128x128/apps"/(ID+".png")
+        if updater.supported():png=updater.ROOT.parent/"icons/hicolor/128x128/apps"/(ID+".png")
         if png.exists():self.set_icon_from_file(str(png))
         self.set_default_size(1100,680)
         self.prev=None
@@ -160,7 +161,7 @@ class Window(G.ApplicationWindow):
         anim.set_active(True)
         anim.connect('toggled',lambda b:self.stack.set_transition_duration(240 if b.get_active() else 0))
         self.pages[7].add(anim)
-        self.pages[7].add(G.Label(label='PulseDesk 1.1.1  ·  Обновление раз в секунду',xalign=0))
+        self.pages[7].add(G.Label(label='PulseDesk 1.2.0  ·  Обновление раз в секунду',xalign=0))
         self.setup_features(top)
         self.startup=[]
         import tray
@@ -210,11 +211,11 @@ class Window(G.ApplicationWindow):
         for title,icon in [('Google Chrome','google-chrome'),('Youtify','youtify-linux'),('Steam','steam')]:
             self.icons[title.lower()]=self.icons.get(icon) or self.icons.get(title.lower()) or Gio.ThemedIcon.new(icon)
         self.fallback=Gio.ThemedIcon.new('application-x-executable')
-        self.model=G.TreeStore(str,int,str,float,float,str,int,str,float,float,Gio.Icon)
+        self.model=G.TreeStore(str,int,str,float,float,str,int,str,float,float,float,Gio.Icon)
         v=G.TreeView(model=self.model)
-        self.groups=[self.model.append(None,[title,0,'',0.,0.,'',0,'',-1.,-1.,None]) for title in [tr('Приложения'),tr('Фоновые процессы')]]
+        self.groups=[self.model.append(None,[title,0,'',0.,0.,'',0,'',-1.,-1.,-1.,None]) for title in [tr('Приложения'),tr('Фоновые процессы')]]
         self.buckets={}
-        for i,title in [(0,'Имя'),(5,'Состояние'),(3,'ЦП'),(4,'Память'),(8,'Диск'),(9,'Сеть'),(1,'PID'),(2,'Пользователь')]:
+        for i,title in [(0,'Имя'),(5,'Состояние'),(3,'ЦП'),(4,'Память'),(8,'Диск'),(9,'Сеть'),(10,'GPU'),(1,'PID'),(2,'Пользователь')]:
             col=G.TreeViewColumn(title)
             col.set_expand(i in (0,3,4,8,9,2))
             col.set_resizable(True)
@@ -222,8 +223,8 @@ class Window(G.ApplicationWindow):
             if i==0:
                 pic=G.CellRendererPixbuf(xpad=5)
                 col.pack_start(pic,False)
-                col.add_attribute(pic,'gicon',10)
-            r=G.CellRendererText(ypad=6,xpad=8,xalign=1 if i in (3,4,1,8,9) else 0)
+                col.add_attribute(pic,'gicon',11)
+            r=G.CellRendererText(ypad=6,xpad=8,xalign=1 if i in (3,4,1,8,9,10) else 0)
             if i==0:r.set_property('ellipsize',3)
             col.pack_start(r,True)
             col.set_cell_data_func(r,self.cell,i)
@@ -240,6 +241,7 @@ class Window(G.ApplicationWindow):
         val=row[i]
         text=str(val)
         if (group and i) or (i==1 and not row[1]):text=''
+        elif i==10:text='—' if val<0 else f'{val:.0f} %'
         elif i==3:text=f'{val:.1f} %'
         elif i==4:text=tr(f'{val:.1f} МБ')
         elif i in (8,9):
@@ -247,8 +249,8 @@ class Window(G.ApplicationWindow):
             text='—' if val<0 else ('<0.01' if 0<val<.01 else f'{val:.2f}')+' '+unit
         r.set_property('text',text)
         r.set_property('foreground','#3486cc' if group else None)
-        if not group and i in (3,4,8,9) and val>=0:
-            power=min(1,val/{3:15,4:1000,8:25,9:50}[i])
+        if not group and i in (3,4,8,9,10) and val>=0:
+            power=min(1,val/{3:15,4:1000,8:25,9:50,10:50}[i])
             dark=self.settings.get_property('gtk-application-prefer-dark-theme') or 'dark' in self.settings.get_property('gtk-theme-name').lower()
             r.set_property('cell-background',('#%02x4918'%int(82+power*75)) if dark else '#ff%02x%02x'%(int(245-power*32),int(199-power*112)))
         else:r.set_property('cell-background-set',False)
@@ -264,8 +266,8 @@ class Window(G.ApplicationWindow):
             m.remove(parent)
         counts=[0,0]
         def update(it,row):
-            if list(m[it])[:10]!=row:
-                m.set(it,list(range(10)),row)
+            if list(m[it])[:11]!=row:
+                m.set(it,list(range(11)),row)
         for ident,children in grouped.items():
             name,user=ident
             icon=self.icons.get(name.lower())
@@ -278,9 +280,9 @@ class Window(G.ApplicationWindow):
                 cpu=sum(r[3] for r in children.values())
                 rss=sum(r[4] for r in children.values())
                 row=[f'{name} ({len(children)})',0,user,cpu,rss,'',0,'']
-                for idx in (8,9):
+                for idx in (8,9,10):
                     values=[r[idx] for r in children.values() if r[idx]>=0]
-                    row.append(sum(values) if values else -1.)
+                    row.append((min(100,sum(values)) if idx==10 else sum(values)) if values else -1.)
             if ident not in self.buckets:
                 self.buckets[ident]=(m.append(self.groups[category],row+[icon]),{})
             parent,items=self.buckets[ident]
@@ -367,6 +369,14 @@ class Window(G.ApplicationWindow):
             busy=min(100,max(0,(ms-prev[5])/(10*dt)))
             speeds=[max(0,(record[n]-prev[n])/dt/2**20) for n in (3,4)]
             info=tr(f'Активное время   {busy:.1f} %       Ёмкость   {size:.1f} ГиБ\n\nЧтение   {speeds[0]:.2f} МиБ/с       Запись   {speeds[1]:.2f} МиБ/с')
+            if key in self.smart:
+                temp,hours,failed,stamp=self.smart[key]
+                state={'true':'⚠ FAIL','false':'OK'}.get(failed,'—')
+                when=time.strftime('%H:%M',time.localtime(stamp))
+                info+=f'\nSMART   {state}     {hours} h     {when}'
+                if temp is not None:
+                    kind+=f'  {temp}°C'
+                    info+=f'    {temp} °C'
             self.extra[4+j]=(tr(f'Диск {j} ({key})'),name,busy,'%',info,kind,labels)
         for j,(key,(name,val,unit,info)) in enumerate(gpus.items()):
             self.extra[4+len(disks)+j]=(tr(f'ГП {j}'),name,val,tr(unit),tr(info),name.replace('NVIDIA GeForce ','').replace('Intel UHD Graphics ','Intel UHD '),[])
@@ -523,10 +533,12 @@ class Window(G.ApplicationWindow):
             u[2]+=rss
             if not flat and pid==os.getpid():name="PulseDesk"
             rows.append([name,pid,user,round(load,2),round(rss,1),dict(R=tr('Работает'),S=tr('Ожидание'),T=tr('Пауза'),Z=tr('Зомби'),I=tr('Простой'),D=tr('Ввод-вывод')).get(state,state),nice,start])
-        self.data={0:[r+speeds[f"{r[1]}:{r[7]}"] for r in rows],2:[[k,round(v,2)] for k,v in self.totals.items()],3:[[a,tr(b),c] for a,b,c in self.startup],5:rows,4:[[k,n,round(c,2),round(m,1)] for k,(n,c,m) in users.items()],6:[[r[0],r[2],r[3]] for r in services if len(r)>=4]}
+        self.data={0:[r+speeds[f"{r[1]}:{r[7]}"]+[float(self.gpu.get(str(r[1]),-1))] for r in rows],2:[[k,round(v,2)] for k,v in self.totals.items()],3:[[a,tr(b),c] for a,b,c in self.startup],5:rows,4:[[k,n,round(c,2),round(m,1)] for k,(n,c,m) in users.items()],6:[[r[0],r[2],r[3]] for r in services if len(r)>=4]}
         self.prev=d
         self.refresh()
         self.update_hardware(d,old)
+        self.record(cpu,ram,rates)
+        self.sample_time=time.monotonic()
         self.status.set_text(tr(f'{len(rows)} процессов    •    Доступно {d[4]/1048576:.1f} из {d[3]/1048576:.1f} ГиБ'))
         self.render()
 
@@ -557,7 +569,8 @@ class Window(G.ApplicationWindow):
             c.move_to(width*j/10,0);c.line_to(width*j/10,height)
             c.move_to(0,height*j/10);c.line_to(width,height*j/10)
         c.stroke()
-        for j,v in enumerate(values):c.line_to(width*j/59,height*(1-v/peak))
+        shift=max(0,1-(time.monotonic()-self.sample_time)) if self.options.get('smooth',True) and not self.pause.get_active() else 0
+        for j,v in enumerate(values):c.line_to(width*(j+shift)/59,height*(1-v/peak))
         c.set_source_rgb(*color)
         c.set_line_width(1.1)
         c.stroke_preserve()
@@ -565,7 +578,178 @@ class Window(G.ApplicationWindow):
         c.set_source_rgba(*color,.24)
         c.fill()
 
+    def install_version(self,tag):
+        if getattr(self,'installing',False):return
+        self.installing=True
+        dialog=G.Dialog(title='PulseDesk '+tag,transient_for=self,modal=True)
+        dialog.set_deletable(False)
+        bar=G.ProgressBar(show_text=True)
+        bar.set_size_request(360,32)
+        dialog.get_content_area().add(bar)
+        dialog.show_all()
+        def done(error):
+            dialog.destroy()
+            self.installing=False
+            if error:self.alert(error)
+            else:
+                import sys
+                os.execv(sys.executable,[sys.executable,str(updater.ROOT/'current/pulsedesk.py')])
+        def worker():
+            try:
+                updater.install(tag,lambda p:GLib.idle_add(bar.set_fraction,p))
+                GLib.idle_add(done,None)
+            except Exception as e:GLib.idle_add(done,str(e))
+        threading.Thread(target=worker,daemon=True).start()
+
+    def end_tree(self,row):
+        try:
+            nodes=backend('process_tree',row[1],row[7])
+            d=G.Dialog(title=tr('Завершить дерево'),transient_for=self,modal=True)
+            d.add_buttons(tr('Отмена'),0,tr('Завершить'),1)
+            scroll=G.ScrolledWindow()
+            scroll.set_size_request(420,280)
+            scroll.add(G.Label(label='\n'.join(f'{pid}   {name}   ← {ppid}' for pid,_,name,ppid in nodes),xalign=0,yalign=0))
+            d.get_content_area().add(scroll)
+            d.show_all()
+            ok=d.run()==1
+            d.destroy()
+            if ok:
+                failed=[]
+                for pid,stamp,name,_ in reversed(nodes):
+                    try:backend('control',pid,stamp,'TERM')
+                    except Exception:failed.append(str(pid))
+                if failed:self.alert('SIGTERM · '+', '.join(failed))
+        except Exception as e:self.alert(e)
+
+    def diagnostics(self):
+        if not self.diagnostic_busy:
+            self.diagnostic_busy=True
+            def worker():
+                try:
+                    if time.monotonic()>=self.next_smart:
+                        self.smart=backend('smart')
+                        self.next_smart=time.monotonic()+60
+                    if self.prev and any('NVIDIA' in g[0] for g in self.prev[12].values()):
+                        self.gpu=backend('gpu_tasks')
+                except Exception:self.gpu={}
+                finally:self.diagnostic_busy=False
+            threading.Thread(target=worker,daemon=True).start()
+        return True
+
+    def record(self,cpu,ram,rates):
+        if self.timeline:
+            try:self.timeline.append([cpu,ram,*rates])
+            except Exception as e:
+                self.timeline=None
+                self.alert(e)
+        if self.options.get('live',False):self.update_tray(cpu)
+        elif self.tray_live:self.update_tray(None)
+        self.tray_live=self.options.get('live',False)
+        if not self.options.get('alerts',False):
+            self.high={}
+            return
+        temps=[v for k,v in self.prev[14][0].items() if 'coretemp' in k or 'k10temp' in k]
+        for title,val,key,default,unit in [('CPU',cpu,'load',95,'%'),('RAM',ram,'ram',95,'%'),('CPU °C',max(temps or [0]),'temp',90,'°C')]:
+            now=time.monotonic()
+            if val<self.options.get(key,default):
+                self.high.pop(key,None)
+            elif now-self.high.setdefault(key,now)>=10 and now-self.notified.get(key,-1000)>=300:
+                from gi.repository import Gio
+                note=Gio.Notification.new('PulseDesk')
+                note.set_body(f'{title}   {val:.1f} {unit}')
+                self.get_application().send_notification(key,note)
+                self.notified[key]=now
+
+    def preferences(self):
+        d=G.Dialog(title=tr('Уведомления и графики'),transient_for=self,modal=True)
+        area=d.get_content_area()
+        area.set_spacing(10)
+        area.set_border_width(18)
+        for key,title,default in [('live','ЦП в лотке',False),('smooth','Плавные графики',True),('alerts','Уведомления',False)]:
+            b=G.CheckButton(label=tr(title))
+            b.set_active(self.options.get(key,default))
+            b.connect('toggled',lambda widget,k=key:self.save_option(k,widget.get_active()))
+            area.add(b)
+        for key,title,default in [('load','CPU %',95),('ram','RAM %',95),('temp','CPU °C',90)]:
+            line=box()
+            line.add(G.Label(label=title))
+            spin=G.SpinButton.new_with_range(1,110 if key=='temp' else 100,1)
+            spin.set_value(self.options.get(key,default))
+            spin.connect('value-changed',lambda widget,k=key:self.save_option(k,widget.get_value_as_int()))
+            line.pack_end(spin,False,False,0)
+            area.add(line)
+        d.add_button('OK',1)
+        d.show_all()
+        d.run()
+        d.destroy()
+
+    def animate(self):
+        if self.index==1 and self.is_visible() and self.options.get('smooth',True):
+            self.large.queue_draw()
+            for _,_,chart in self.charts:chart.queue_draw()
+        return True
+
+    def timeline_window(self):
+        if not self.timeline:return self.alert(tr('Нет данных'))
+        w=G.Window(title=tr('История нагрузки'),transient_for=self,destroy_with_parent=True)
+        w.set_default_size(700,380)
+        body=box(True)
+        body.set_border_width(18)
+        w.add(body)
+        line=box()
+        body.add(line)
+        chart=G.DrawingArea()
+        body.pack_start(chart,True,True,0)
+        summary=G.Label(xalign=0)
+        body.add(summary)
+        period,metric=G.ComboBoxText(),G.ComboBoxText()
+        def refresh(*args):
+            if not w.get_visible() and not args:return False
+            chart.queue_draw()
+            return True
+        for b,labels in [(period,['1 h','24 h','7 d']),(metric,self.names)]:
+            for title in labels:b.append_text(title)
+            b.set_active(0)
+            b.connect('changed',refresh)
+            line.add(b)
+        def plot(widget,c):
+            i=metric.get_active()
+            minutes=[60,1440,10080][period.get_active()]
+            count,points=self.timeline.series(minutes,i)
+            width,height=widget.get_allocated_width(),widget.get_allocated_height()
+            vals=[x[1] for x in points]
+            if not vals:return
+            unit='%' if i<2 else tr('МиБ/с')
+            peak=100 if i<2 else max(.01,max(vals))
+            c.set_source_rgba(.2,.54,.9,.22)
+            for j in range(11):
+                c.move_to(0,height*j/10);c.line_to(width,height*j/10)
+            c.stroke()
+            c.set_source_rgb(.15,.55,.92)
+            for j,val in points:
+                h=max(2,height*val/peak)
+                c.rectangle(j*width/count,height-h,max(1,width/count-.5),h)
+            c.fill()
+            left=time.strftime('%d.%m %H:%M',time.localtime(time.time()-minutes*60))
+            right=time.strftime('%d.%m %H:%M')
+            summary.set_text(f'{left}   —   {right}       min {min(vals):.2f}    max {max(vals):.2f} {unit}')
+        chart.connect('draw',plot)
+        w.show_all()
+        GLib.timeout_add_seconds(30,refresh)
+
     def setup_features(self,top):
+        self.smart={}
+        self.gpu={}
+        self.next_smart=0
+        self.diagnostic_busy=self.tray_live=False
+        self.notified={}
+        self.high={}
+        self.sample_time=time.monotonic()
+        try:self.timeline=timeline.Timeline(self.config.parent/'pulsedesk/history.sqlite')
+        except Exception:self.timeline=None
+        self.connect('destroy',lambda *_:self.timeline.flush() if self.timeline else None)
+        GLib.timeout_add(3000,self.diagnostics)
+        GLib.timeout_add(60,self.animate)
         self.cores={}
         self.panels={}
         self.pref_file=self.config.with_name('pulsedesk-options.json')
@@ -581,12 +765,20 @@ class Window(G.ApplicationWindow):
         for title,flag in [('Включить','1'),('Отключить','0')]:
             bar.add(button(title,lambda f=flag:self.toggle_entry(f)))
         self.pages[3].add(bar)
-        self.pages[1].add(button('Оборудование и датчики',lambda:self.panel('hardware')))
+        controls=box()
+        controls.add(button('Оборудование и датчики',lambda:self.panel('hardware')))
+        controls.add(button('История нагрузки',self.timeline_window))
+        self.pages[1].add(controls)
+        self.pages[7].add(button('Уведомления и графики',self.preferences))
         self.updates=G.CheckButton(label='Проверять обновления при запуске')
         self.updates.set_active(self.options.get('updates',False))
         self.updates.connect('toggled',lambda b:self.save_option('updates',b.get_active()))
         self.pages[7].add(self.updates)
         self.pages[7].add(button('Проверить обновления',lambda:self.check_update(False)))
+        if 'gpu_column' not in self.options:
+            for old in (7,6):
+                if str(old) in self.options:self.options[str(old+1)]=self.options.pop(str(old))
+            self.save_option('gpu_column',True)
         for i,col in enumerate(self.tables[0][0].get_columns()):
             if i:col.set_visible(self.options.get(str(i),True))
         if self.updates.get_active():GLib.timeout_add_seconds(4,self.check_update,True)
@@ -638,7 +830,7 @@ class Window(G.ApplicationWindow):
             else:v.expand_row(path,False)
             return True
         menu=G.Menu()
-        for title,op in [('Копировать PID','pid'),('Открыть папку','folder'),('Приостановить','STOP'),('Продолжить','CONT'),('Снизить приоритет','nice'),('Завершить','TERM'),('Принудительно','KILL')]:
+        for title,op in [('Завершить дерево','tree'),('Копировать PID','pid'),('Открыть папку','folder'),('Приостановить','STOP'),('Продолжить','CONT'),('Снизить приоритет','nice'),('Завершить','TERM'),('Принудительно','KILL')]:
             item=G.MenuItem(label=tr(title))
             item.connect('activate',lambda _,o=op,l=title:self.process_command(row,o,tr(l)))
             menu.append(item)
@@ -648,6 +840,7 @@ class Window(G.ApplicationWindow):
         return True
 
     def process_command(self,row,op,label):
+        if op=='tree':return self.end_tree(row)
         if op=='pid':
             G.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(str(row[1]),-1)
         elif op=='folder':
@@ -678,13 +871,16 @@ class Window(G.ApplicationWindow):
             if error:
                 if not automatic:self.alert(error)
                 return
-            newer=tuple(map(int,tag[1:].split('.')))>(1,1,1)
+            newer=tuple(map(int,tag[1:].split('.')))>updater.version("v"+updater.VERSION)
             if not newer:
                 if not automatic:self.alert(tr('Установлена последняя версия'))
                 return
             dialog=G.MessageDialog(transient_for=self,modal=True,buttons=G.ButtonsType.CANCEL,text='PulseDesk '+tag)
             dialog.add_button(tr('Открыть релиз'),1)
-            if dialog.run()==1:
+            if updater.supported():dialog.add_button(tr('Установить и перезапустить'),2)
+            result=dialog.run()
+            if result==2:GLib.idle_add(self.install_version,tag)
+            if result==1:
                 G.show_uri_on_window(self,'https://github.com/canek565/PulseDesk/releases/tag/'+tag,Gdk.CURRENT_TIME)
             dialog.destroy()
         def worker():

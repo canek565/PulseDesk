@@ -46,8 +46,20 @@ Włącz|Wyłącz|Minimonitor|Sprzęt i czujniki|Kopiuj PID|Otwórz folder|Sprawd
 Etkinleştir|Devre dışı bırak|Mini izleyici|Donanım ve sensörler|PID kopyala|Klasörü aç|Güncellemeleri denetle|Başlangıçta güncellemeleri denetle|Sürüm güncel|Sürümü aç
 启用|禁用|迷你监视器|硬件和传感器|复制 PID|打开文件夹|检查更新|启动时检查更新|已是最新版本|查看版本
 有効にする|無効にする|ミニモニター|ハードウェアとセンサー|PID をコピー|フォルダーを開く|更新を確認|起動時に更新を確認|最新バージョンです|リリースを開く"""
+extra="""Завершить дерево|История нагрузки|Уведомления и графики|ЦП в лотке|Плавные графики|Уведомления|Установить и перезапустить
+End process tree|Resource history|Alerts and graphs|CPU in tray|Smooth graphs|Notifications|Install and restart
+Завершити дерево|Історія навантаження|Сповіщення та графіки|ЦП у треї|Плавні графіки|Сповіщення|Встановити й перезапустити
+Prozessbaum beenden|Lastverlauf|Hinweise und Diagramme|CPU im Infobereich|Fließende Diagramme|Benachrichtigungen|Installieren und neu starten
+Finalizar árbol|Historial de uso|Avisos y gráficos|CPU en la bandeja|Gráficos fluidos|Avisos|Instalar y reiniciar
+Terminer l’arborescence|Historique des ressources|Alertes et graphiques|CPU dans la barre|Graphiques fluides|Notifications|Installer et redémarrer
+Termina albero|Cronologia risorse|Avvisi e grafici|CPU nel vassoio|Grafici fluidi|Notifiche|Installa e riavvia
+Encerrar árvore|Histórico de uso|Alertas e gráficos|CPU na bandeja|Gráficos suaves|Notificações|Instalar e reiniciar
+Zakończ drzewo|Historia obciążenia|Alerty i wykresy|CPU w zasobniku|Płynne wykresy|Powiadomienia|Zainstaluj i uruchom ponownie
+İşlem ağacını sonlandır|Kaynak geçmişi|Bildirim ve grafikler|Tepside CPU|Akıcı grafikler|Bildirimler|Yükle ve yeniden başlat
+结束进程树|资源历史|通知和图表|托盘 CPU|平滑图表|通知|安装并重新启动
+プロセスツリーを終了|負荷履歴|通知とグラフ|トレイに CPU 表示|滑らかなグラフ|通知|インストールして再起動"""
 tables=[{} for _ in languages]
-for block in (primary,secondary,features):
+for block in (primary,secondary,features,extra):
     rows=[line.split('|') for line in block.splitlines()]
     assert len(rows)==len(tables)
     for i,row in enumerate(rows):
