@@ -73,6 +73,62 @@ def throughput(current,previous,seconds):
         rates[key]=[readwrite,network]
     return rates
 
+def hardware():
+    sensors={}
+    for hw in sorted(Path('/sys/class/hwmon').glob('hwmon*')):
+        chip=field(hw/'name',hw.name)
+        for path in sorted(hw.glob('temp*_input')):
+            value=field(path)
+            if not value.lstrip('-').isdigit():continue
+            label=field(path.with_name(path.name.replace('input','label')),path.stem.split('_')[0])
+            t=int(value)/1000
+            if 0<t<150:sensors[f'{chip} · {label} ({hw.name})']=t
+    cores={}
+    for line in read('/proc/stat').splitlines():
+        name,*parts=line.split()
+        if name.startswith('cpu') and name[3:].isdigit():
+            ticks=list(map(int,parts[:8]))
+            cores[name]=[sum(ticks),sum(ticks[3:5])]
+    dmi=Path('/sys/class/dmi/id')
+    specs=[' '.join(field(dmi/x) for x in keys) for keys in [('board_vendor','board_name'),('bios_vendor','bios_version','bios_date')]]
+    return [sensors,cores,specs,os.uname().release]
+
+def executable(pid,start):
+    pid=int(pid)
+    if read('/proc/%d/stat'%pid).rsplit(')',1)[1].split()[19]!=start:
+        raise ProcessLookupError(pid)
+    return os.readlink('/proc/%d/exe'%pid)
+
+def toggle_startup(name,enabled):
+    import tempfile
+    if Path(name).name!=name or not name.endswith('.desktop'):raise ValueError(name)
+    folder=Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')/'autostart'
+    dest=folder/name
+    if dest.is_symlink():raise ValueError('Symbolic link')
+    source=dest if dest.exists() else Path('/etc/xdg/autostart')/name
+    text=source.read_text()
+    if '[Desktop Entry]' not in text:raise ValueError(name)
+    lines=text.splitlines()
+    i=lines.index('[Desktop Entry]')+1
+    j=next((n for n in range(i,len(lines)) if lines[n].startswith('[')),len(lines))
+    flags=['Hidden='+('false' if enabled=='1' else 'true')]
+    if any(x.startswith('X-GNOME-Autostart-enabled=') for x in lines[i:j]):
+        flags.append('X-GNOME-Autostart-enabled='+('true' if enabled=='1' else 'false'))
+    lines[i:j]=flags+[x for x in lines[i:j] if not re.match(r'^(Hidden|X-GNOME-Autostart-enabled)\s*=',x)]
+    folder.mkdir(parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile('w',dir=folder,delete=False) as tmp:
+        tmp.write('\n'.join(lines)+'\n')
+    os.chmod(tmp.name,source.stat().st_mode & 0o755)
+    os.replace(tmp.name,dest)
+
+def latest():
+    import urllib.request
+    request=urllib.request.Request('https://github.com/canek565/PulseDesk/releases/latest',method='HEAD')
+    with urllib.request.urlopen(request,timeout=8) as response:
+        tag=response.geturl().rsplit('/',1)[-1]
+    if not re.fullmatch(r'v\d+\.\d+\.\d+',tag):raise ValueError(tag)
+    return tag
+
 def sample():
     cpu=list(map(int,read('/proc/stat').splitlines()[0].split()[1:9]))
     mem={k:int(v.split()[0]) for k,v in (line.split(':') for line in read('/proc/meminfo').splitlines())}
@@ -127,7 +183,7 @@ def sample():
     model=next((v.strip() for k,v in fields if k.strip()=='model name'),'CPU')
     speeds=[float(v) for k,v in fields if k.strip()=='cpu MHz']
     info=[model,sum(speeds)/max(1,len(speeds))/1000,os.cpu_count(),threads,int(float(read('/proc/uptime').split()[0]))]
-    return [time.monotonic(),sum(cpu),sum(cpu[3:5]),mem['MemTotal'],mem['MemAvailable'],net,disk,rows,os.getpid(),os.sysconf('SC_CLK_TCK'),info,disks,graphics(),counters]
+    return [time.monotonic(),sum(cpu),sum(cpu[3:5]),mem['MemTotal'],mem['MemAvailable'],net,disk,rows,os.getpid(),os.sysconf('SC_CLK_TCK'),info,disks,graphics(),counters,hardware()]
 
 def control(pid,start,action):
     if pid<=1 or pid==os.getpid(): raise ValueError('Защищённый процесс')
@@ -143,19 +199,22 @@ def services():
 def startup():
     import configparser
     entries={}
-    for folder in [Path('/etc/xdg/autostart'),Path.home()/'.config/autostart']:
+    for folder in [Path('/etc/xdg/autostart'),Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')/'autostart']:
         for path in folder.glob('*.desktop'):
             try:
                 conf=configparser.ConfigParser(interpolation=None,strict=False)
                 conf.read(path)
                 item=conf['Desktop Entry']
-                entries[path.name]=[item.get('Name[ru]',item.get('Name',path.stem)), 'Отключено' if item.getboolean('Hidden',False) else 'Включено',path.name]
+                entries[path.name]=[item.get('Name[ru]',item.get('Name',path.stem)), 'Отключено' if item.getboolean('Hidden',False) or not item.getboolean('X-GNOME-Autostart-enabled',True) else 'Включено',path.name]
             except (OSError,ValueError,KeyError,configparser.Error): pass
     return list(entries.values())
 
 if __name__=='__main__':
     op,*args=sys.argv[1:]
     if op=='sample': print(json.dumps(sample()))
+    elif op=='latest':print(json.dumps(latest()))
+    elif op=='executable':print(json.dumps(executable(*args)))
+    elif op=='toggle_startup':toggle_startup(*args)
     elif op=='startup': print(json.dumps(startup()))
     elif op=='services': print(json.dumps(services()))
     elif op=='control': control(int(args[0]),*args[1:])

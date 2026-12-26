@@ -160,7 +160,8 @@ class Window(G.ApplicationWindow):
         anim.set_active(True)
         anim.connect('toggled',lambda b:self.stack.set_transition_duration(240 if b.get_active() else 0))
         self.pages[7].add(anim)
-        self.pages[7].add(G.Label(label='PulseDesk 1.0.8  ·  Обновление раз в секунду',xalign=0))
+        self.pages[7].add(G.Label(label='PulseDesk 1.1.0  ·  Обновление раз в секунду',xalign=0))
+        self.setup_features(top)
         self.startup=[]
         import tray
         tray.register(self,ID)
@@ -525,6 +526,7 @@ class Window(G.ApplicationWindow):
         self.data={0:[r+speeds[f"{r[1]}:{r[7]}"] for r in rows],2:[[k,round(v,2)] for k,v in self.totals.items()],3:[[a,tr(b),c] for a,b,c in self.startup],5:rows,4:[[k,n,round(c,2),round(m,1)] for k,(n,c,m) in users.items()],6:[[r[0],r[2],r[3]] for r in services if len(r)>=4]}
         self.prev=d
         self.refresh()
+        self.update_hardware(d,old)
         self.status.set_text(tr(f'{len(rows)} процессов    •    Доступно {d[4]/1048576:.1f} из {d[3]/1048576:.1f} ГиБ'))
         self.render()
 
@@ -563,11 +565,217 @@ class Window(G.ApplicationWindow):
         c.set_source_rgba(*color,.24)
         c.fill()
 
-    def action(self,op,label):
-        m,it=self.tables[self.index][0].get_selection().get_selected()
+    def setup_features(self,top):
+        self.cores={}
+        self.panels={}
+        self.pref_file=self.config.with_name('pulsedesk-options.json')
+        try:self.options=json.loads(self.pref_file.read_text())
+        except (OSError,ValueError):self.options={}
+        self.tables[0][0].connect('button-press-event',self.context)
+        self.tables[5][0].connect('button-press-event',self.context)
+        self.connect('key-press-event',self.hotkey)
+        self.action_menu=G.Button(label='•••')
+        self.action_menu.connect('clicked',self.tools_menu)
+        top.pack_end(self.action_menu,False,False,0)
+        bar=box()
+        for title,flag in [('Включить','1'),('Отключить','0')]:
+            bar.add(button(title,lambda f=flag:self.toggle_entry(f)))
+        self.pages[3].add(bar)
+        self.pages[1].add(button('Оборудование и датчики',lambda:self.panel('hardware')))
+        self.updates=G.CheckButton(label='Проверять обновления при запуске')
+        self.updates.set_active(self.options.get('updates',False))
+        self.updates.connect('toggled',lambda b:self.save_option('updates',b.get_active()))
+        self.pages[7].add(self.updates)
+        self.pages[7].add(button('Проверить обновления',lambda:self.check_update(False)))
+        for i,col in enumerate(self.tables[0][0].get_columns()):
+            if i:col.set_visible(self.options.get(str(i),True))
+        if self.updates.get_active():GLib.timeout_add_seconds(4,self.check_update,True)
+
+    def save_option(self,key,value):
+        self.options[key]=value
+        self.pref_file.write_text(json.dumps(self.options))
+
+    def hotkey(self,w,e):
+        if e.state & Gdk.ModifierType.CONTROL_MASK:
+            key=Gdk.keyval_to_lower(e.keyval)
+            if key==Gdk.KEY_f and self.search.get_visible():self.search.grab_focus()
+            elif key==Gdk.KEY_m:self.panel('mini')
+            elif key==Gdk.KEY_h:self.panel('hardware')
+            elif key==Gdk.KEY_n:self.launch()
+            else:return False
+            return True
+        return False
+
+    def tools_menu(self,b):
+        menu=G.Menu()
+        for title,mode in [('Мини-монитор  ·  Ctrl+M','mini'),('Оборудование и датчики  ·  Ctrl+H','hardware')]:
+            item=G.MenuItem(label=tr(title))
+            item.connect('activate',lambda _,m=mode:self.panel(m))
+            menu.append(item)
+        menu.append(G.SeparatorMenuItem())
+        for i,col in enumerate(self.tables[0][0].get_columns()):
+            if not i:continue
+            item=G.CheckMenuItem(label=col.get_title().splitlines()[-1])
+            item.set_active(col.get_visible())
+            def changed(it,c=col,k=i):
+                c.set_visible(it.get_active())
+                self.save_option(str(k),it.get_active())
+            item.connect('toggled',changed)
+            menu.append(item)
+        self.popup=menu
+        menu.show_all()
+        menu.popup_at_widget(b,Gdk.Gravity.SOUTH_EAST,Gdk.Gravity.NORTH_EAST,None)
+
+    def context(self,v,event):
+        if event.button!=3:return False
+        hit=v.get_path_at_pos(int(event.x),int(event.y))
+        if not hit:return False
+        path=hit[0]
+        v.set_cursor(path)
+        row=list(v.get_model()[path])
+        if not row[1]:
+            if v.row_expanded(path):v.collapse_row(path)
+            else:v.expand_row(path,False)
+            return True
+        menu=G.Menu()
+        for title,op in [('Копировать PID','pid'),('Открыть папку','folder'),('Приостановить','STOP'),('Продолжить','CONT'),('Снизить приоритет','nice'),('Завершить','TERM'),('Принудительно','KILL')]:
+            item=G.MenuItem(label=tr(title))
+            item.connect('activate',lambda _,o=op,l=title:self.process_command(row,o,tr(l)))
+            menu.append(item)
+        self.popup=menu
+        menu.show_all()
+        menu.popup_at_pointer(event)
+        return True
+
+    def process_command(self,row,op,label):
+        if op=='pid':
+            G.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(str(row[1]),-1)
+        elif op=='folder':
+            try:
+                path=backend('executable',row[1],row[7])
+                subprocess.Popen(host+['xdg-open',str(Path(path).parent)])
+            except Exception as e:self.alert(e)
+        else:self.action(op,label,row)
+
+    def toggle_entry(self,flag):
+        m,it=self.tables[3][0].get_selection().get_selected()
         if it is None:return self.status.set_text(tr('Выберите строку'))
-        row=list(m[it])
-        proc=self.index==0
+        name=m[it][2]
+        title=tr('Включить' if flag=='1' else 'Отключить')
+        dialog=G.MessageDialog(transient_for=self,modal=True,buttons=G.ButtonsType.OK_CANCEL,text=f'{title} — {name}?')
+        ok=dialog.run()==G.ResponseType.OK
+        dialog.destroy()
+        if ok:
+            try:
+                backend('toggle_startup',name,flag)
+                self.startup=backend('startup')
+                self.data[3]=[[a,tr(b),c] for a,b,c in self.startup]
+                self.render()
+            except Exception as e:self.alert(e)
+
+    def check_update(self,automatic):
+        def done(tag,error):
+            if error:
+                if not automatic:self.alert(error)
+                return
+            newer=tuple(map(int,tag[1:].split('.')))>(1,1,0)
+            if not newer:
+                if not automatic:self.alert(tr('Установлена последняя версия'))
+                return
+            dialog=G.MessageDialog(transient_for=self,modal=True,buttons=G.ButtonsType.CANCEL,text='PulseDesk '+tag)
+            dialog.add_button(tr('Открыть релиз'),1)
+            if dialog.run()==1:
+                G.show_uri_on_window(self,'https://github.com/canek565/PulseDesk/releases/tag/'+tag,Gdk.CURRENT_TIME)
+            dialog.destroy()
+        def worker():
+            try:GLib.idle_add(done,backend('latest'),None)
+            except Exception as e:GLib.idle_add(done,None,str(e))
+        threading.Thread(target=worker,daemon=True).start()
+        return False
+
+    def panel(self,mode):
+        if mode in self.panels:
+            self.panels[mode][0].present()
+            return
+        mini=mode=='mini'
+        w=G.Window(title='PulseDesk · '+tr('Мини-монитор' if mini else 'Оборудование и датчики'),transient_for=self,destroy_with_parent=True)
+        w.set_keep_above(mini)
+        w.set_default_size(325 if mini else 740,175 if mini else 590)
+        content=box(True)
+        content.set_border_width(14)
+        info=G.Label(xalign=0,selectable=True)
+        content.add(info)
+        graph=G.DrawingArea()
+        graph.set_size_request(280,90 if mini else 245)
+        graph.connect('draw',lambda area,c:self.draw(area,c,0) if mini else self.draw_cores(area,c))
+        content.pack_start(graph,True,True,0)
+        sensors=G.Label(xalign=0,selectable=True)
+        if not mini:
+            scroll=G.ScrolledWindow()
+            scroll.set_size_request(-1,145)
+            scroll.add(sensors)
+            content.pack_start(scroll,True,True,0)
+        w.add(content)
+        self.panels[mode]=(w,info,graph,sensors)
+        w.connect('destroy',lambda *_:self.panels.pop(mode,None))
+        self.refresh_panels()
+        w.show_all()
+
+    def draw_cores(self,area,c):
+        import math
+        if not self.cores:return
+        cols=math.ceil(math.sqrt(len(self.cores)*1.6))
+        width=area.get_allocated_width()/cols
+        height=area.get_allocated_height()/math.ceil(len(self.cores)/cols)
+        for j,(name,values) in enumerate(self.cores.items()):
+            c.save()
+            c.translate((j%cols)*width,(j//cols)*height)
+            c.rectangle(1,1,width-3,height-3)
+            c.clip()
+            c.set_source_rgba(.18,.57,.88,.13)
+            c.paint()
+            c.set_source_rgb(.2,.55,.92)
+            c.set_line_width(1.5)
+            for k,val in enumerate(values):c.line_to(k*width/59,height-3-val*(height-5)/100)
+            c.stroke()
+            color=area.get_style_context().get_color(area.get_state_flags())
+            c.set_source_rgb(color.red,color.green,color.blue)
+            c.move_to(5,15)
+            c.set_font_size(11)
+            c.show_text(f'{name}   {values[-1]:.0f}%')
+            c.restore()
+
+    def refresh_panels(self):
+        if not self.prev:return
+        d=self.prev
+        temps,_,specs,kernel=d[14]
+        for mode,(_,info,graph,sensors) in self.panels.items():
+            if mode=='mini':
+                info.set_text(tr(f'ЦП   {self.history[0][-1]:.1f}%       Память   {self.history[1][-1]:.1f}%\nДиск   {self.history[3][-1]:.2f} МиБ/с     Сеть   {self.history[2][-1]:.2f} МиБ/с'))
+            else:
+                info.set_text(f'{d[10][0]}  ·  {d[3]/1048576:.1f} GiB\n{specs[0]}\nBIOS   {specs[1]}\nLinux   {kernel}')
+                lines=[f'{name}     {temp:.1f} °C' for name,temp in temps.items()]
+                lines.extend(f'{gpu[0]}    {tr(gpu[3])}' for gpu in d[12].values())
+                sensors.set_text('\n'.join(lines) or tr('Нет данных'))
+            graph.queue_draw()
+
+    def update_hardware(self,d,old):
+        for name,(total,idle) in d[14][1].items():
+            t,i=old[14][1].get(name,(total,idle))
+            value=100*(1-(idle-i)/(total-t)) if total>t else 0
+            self.cores.setdefault(name,deque([0]*60,maxlen=60)).append(max(0,min(100,value)))
+        self.refresh_panels()
+        temps=d[14][0]
+        cpu=[v for k,v in temps.items() if 'Package id' in k or 'Tctl' in k]
+        if cpu:
+            self.charts[0][1].set_text(self.charts[0][1].get_text()+f'\n{max(cpu):.0f} °C')
+
+    def action(self,op,label,row=None):
+        proc=row is not None or self.index==0
+        if row is None:
+            m,it=self.tables[self.index][0].get_selection().get_selected()
+            if it is None:return self.status.set_text(tr('Выберите строку'))
+            row=list(m[it])
         if proc and not row[1]:
             self.tables[0][0].expand_row(m.get_path(it),False)
             self.status.set_text(tr('Выберите отдельный процесс внутри группы'))

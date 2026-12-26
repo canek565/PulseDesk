@@ -34,8 +34,20 @@ Szybkość|Procesory logiczne|Wątki|Czas pracy|Użycie|W użyciu|Odebrano|Wysł
 Hız|Mantıksal işlemciler|İş parçacıkları|Çalışma süresi|Kullanım|Kullanılan|Alınan|Gönderilen|Okuma|Yazma|Kapasite|Etkin süre|Birimler|Frekans|GPU kullanımı|Tüm ağ arayüzleri|saniye|Dosya|Etkin|Devre dışı|Görev çalıştır|Komut ve bağımsız değişkenler|veri yok|Kullanıcı hizmeti|CPU süresi, sn|PulseDesk başlangıcından beri uygulama|Bir satır seçin|Gruptan bir işlem seçin
 速度|逻辑处理器|线程|运行时间|使用率|使用中|已接收|已发送|读取|写入|容量|活动时间|卷|频率|GPU 使用率|所有网络接口|秒|文件|已启用|已禁用|运行任务|命令和参数|无数据|用户服务|CPU 时间（秒）|自 PulseDesk 启动以来的应用|请选择一行|请选择组中的进程
 速度|論理プロセッサ|スレッド|稼働時間|使用率|使用中|受信|送信|読み取り|書き込み|容量|アクティブな時間|ボリューム|周波数|GPU 使用率|すべてのインターフェイス|秒|ファイル|有効|無効|タスクを実行|コマンドと引数|データなし|ユーザーサービス|CPU 時間（秒）|PulseDesk 起動後のアプリ|行を選択してください|グループ内のプロセスを選択してください"""
+features="""Включить|Отключить|Мини-монитор|Оборудование и датчики|Копировать PID|Открыть папку|Проверить обновления|Проверять обновления при запуске|Установлена последняя версия|Открыть релиз
+Enable|Disable|Mini monitor|Hardware and sensors|Copy PID|Open folder|Check for updates|Check for updates at startup|You are up to date|Open release
+Увімкнути|Вимкнути|Міні-монітор|Обладнання та датчики|Копіювати PID|Відкрити теку|Перевірити оновлення|Перевіряти оновлення під час запуску|Версія актуальна|Відкрити реліз
+Aktivieren|Deaktivieren|Mini-Monitor|Hardware und Sensoren|PID kopieren|Ordner öffnen|Nach Updates suchen|Beim Start nach Updates suchen|Version ist aktuell|Version öffnen
+Activar|Desactivar|Minimonitor|Hardware y sensores|Copiar PID|Abrir carpeta|Buscar actualizaciones|Buscar actualizaciones al iniciar|Versión actualizada|Abrir versión
+Activer|Désactiver|Mini-moniteur|Matériel et capteurs|Copier le PID|Ouvrir le dossier|Rechercher des mises à jour|Vérifier les mises à jour au démarrage|Version à jour|Voir la version
+Attiva|Disattiva|Mini monitor|Hardware e sensori|Copia PID|Apri cartella|Cerca aggiornamenti|Cerca aggiornamenti all’avvio|Versione aggiornata|Apri versione
+Ativar|Desativar|Minimonitor|Hardware e sensores|Copiar PID|Abrir pasta|Verificar atualizações|Verificar atualizações ao iniciar|Versão atualizada|Abrir versão
+Włącz|Wyłącz|Minimonitor|Sprzęt i czujniki|Kopiuj PID|Otwórz folder|Sprawdź aktualizacje|Sprawdź aktualizacje przy uruchomieniu|Wersja aktualna|Otwórz wydanie
+Etkinleştir|Devre dışı bırak|Mini izleyici|Donanım ve sensörler|PID kopyala|Klasörü aç|Güncellemeleri denetle|Başlangıçta güncellemeleri denetle|Sürüm güncel|Sürümü aç
+启用|禁用|迷你监视器|硬件和传感器|复制 PID|打开文件夹|检查更新|启动时检查更新|已是最新版本|查看版本
+有効にする|無効にする|ミニモニター|ハードウェアとセンサー|PID をコピー|フォルダーを開く|更新を確認|起動時に更新を確認|最新バージョンです|リリースを開く"""
 tables=[{} for _ in languages]
-for block in (primary,secondary):
+for block in (primary,secondary,features):
     rows=[line.split('|') for line in block.splitlines()]
     assert len(rows)==len(tables)
     for i,row in enumerate(rows):
