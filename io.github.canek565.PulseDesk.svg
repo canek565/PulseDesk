@@ -1,5 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-<defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#18c5db"/><stop offset="1" stop-color="#4335ce"/></linearGradient></defs>
-<rect x="6" y="6" width="116" height="116" rx="29" fill="url(#g)"/>
-<path d="M26 94V62M50 94V32M74 94V52M98 94V40" opacity=".3" stroke="white" stroke-width="12"/>
-<path d="M19 73H39L53 42L71 85L84 60H109" stroke="white" stroke-width="9" stroke-linejoin="round" stroke-linecap="round" fill="none"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<defs>
+<linearGradient id="bg" x1="0%" y1="0%" x2="80%" y2="100%"><stop stop-color="#42d6ff"/><stop offset="1" stop-color="#1650d9"/></linearGradient>
+<linearGradient id="fill" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="#31ede3"/><stop offset="1" stop-color="#098af4"/></linearGradient>
+</defs>
+<rect x="4" y="8" width="120" height="112" rx="25" fill="url(#bg)"/>
+<rect x="12" y="16" width="104" height="96" rx="18" fill="#102951"/>
+<path d="M16 83L38 60L55 73L79 35L94 58L112 44V92Q112 108 96 108H32Q16 108 16 92Z" fill="url(#fill)"/>
+<path d="M16 83L38 60L55 73L79 35L94 58L112 44" stroke="#edffff" stroke-width="8" stroke-linejoin="round" fill="none"/>
+</svg>

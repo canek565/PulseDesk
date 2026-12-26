@@ -1,10 +1,10 @@
+from pathlib import Path
 from gi.repository import GLib,Gio
 
 def register(window,icon):
     bus=Gio.bus_get_sync(Gio.BusType.SESSION,None)
-    props={'Category':'SystemServices','Id':icon,'Title':'PulseDesk','Status':'Active','IconName':icon}
+    props={'Category':'SystemServices','Id':icon,'Title':'PulseDesk','Status':'Active','IconName':icon if Path('/.flatpak-info').exists() else 'pulsedesk'}
     from gi.repository import GdkPixbuf
-    from pathlib import Path
     src=Path(__file__).with_name(icon+'.svg')
     if not src.exists():src=src.parent.parent/'icons/hicolor/scalable/apps'/src.name
     pixmaps=[]

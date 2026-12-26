@@ -39,7 +39,9 @@ def table(types,labels):
 class Window(G.ApplicationWindow):
     def __init__(self,app):
         super().__init__(application=app,title='PulseDesk — Диспетчер задач')
-        self.set_icon_name(ID)
+        self.set_icon_name(ID if flat else "pulsedesk")
+        png=Path(__file__).parent.parent/"icons/hicolor/128x128/apps"/(ID+".png")
+        if png.exists():self.set_icon_from_file(str(png))
         self.set_default_size(1100,680)
         self.prev=None
         self.busy=False
@@ -67,7 +69,7 @@ class Window(G.ApplicationWindow):
         nav.set_name('nav')
         root.add(nav)
         header=G.HeaderBar(show_close_button=True)
-        header.pack_start(G.Image.new_from_icon_name(ID,G.IconSize.LARGE_TOOLBAR))
+        header.pack_start(G.Image.new_from_icon_name(ID if flat else "pulsedesk",G.IconSize.LARGE_TOOLBAR))
         header.pack_start(G.Label(label='Диспетчер задач'))
         self.set_titlebar(header)
         nav.pack_start(button('☰',lambda:self.collapse(nav)),False,False,0)
@@ -140,7 +142,7 @@ class Window(G.ApplicationWindow):
         anim.set_active(True)
         anim.connect('toggled',lambda b:self.stack.set_transition_duration(240 if b.get_active() else 0))
         self.pages[7].add(anim)
-        self.pages[7].add(G.Label(label='PulseDesk 1.0.0  ·  Обновление раз в секунду',xalign=0))
+        self.pages[7].add(G.Label(label='PulseDesk 1.0.1  ·  Обновление раз в секунду',xalign=0))
         self.startup=[]
         import tray
         tray.register(self,ID)
@@ -161,7 +163,7 @@ class Window(G.ApplicationWindow):
         self.model=G.TreeStore(str,int,str,float,float,str,int,str,Gio.Icon)
         v=G.TreeView(model=self.model)
         self.groups=[self.model.append(None,[title,0,'',0.,0.,'',0,'',None]) for title in ['Приложения','Фоновые процессы']]
-        self.items={}
+        self.buckets={}
         for i,title in [(0,'Имя'),(5,'Состояние'),(3,'ЦП'),(4,'Память'),(1,'PID')]:
             col=G.TreeViewColumn(title)
             col.set_expand(i==0)
@@ -184,10 +186,10 @@ class Window(G.ApplicationWindow):
 
     def cell(self,col,r,m,it,i):
         row=m[it]
-        group=not row[1]
+        group=m.iter_depth(it)==0
         val=row[i]
         text=str(val)
-        if group and i:text=''
+        if (group and i) or (i==1 and not row[1]):text=''
         elif i==3:text=f'{val:.1f} %'
         elif i==4:text=f'{val:.1f} МБ'
         r.set_property('text',text)
@@ -200,23 +202,42 @@ class Window(G.ApplicationWindow):
 
     def processes(self,v,desired):
         m=self.model
-        counts=[0,0]
-        for key in list(self.items):
-            if key not in desired:m.remove(self.items.pop(key))
+        grouped=defaultdict(dict)
         for key,row in desired.items():
-            icon=self.icons.get(row[0].lower())
-            n=int(icon is None)
-            counts[n]+=1
-            if key not in self.items:
-                self.items[key]=m.append(self.groups[n],row+[icon or self.fallback])
-            else:
-                it=self.items[key]
-                if list(m[it])[:8]!=row:m.set(it,list(range(8)),row)
+            grouped[(row[0],row[2])][key]=row
+        for name in self.buckets.keys()-grouped.keys():
+            parent,_=self.buckets.pop(name)
+            m.remove(parent)
+        counts=[0,0]
+        def update(it,row):
+            if list(m[it])[:8]!=row:
+                m.set(it,list(range(8)),row)
+        for ident,children in grouped.items():
+            name,user=ident
+            icon=self.icons.get(name.lower())
+            category=int(icon is None)
+            counts[category]+=1
+            icon=icon or self.fallback
+            row=next(iter(children.values()))
+            if len(children)>1:
+                cpu=sum(r[3] for r in children.values())
+                rss=sum(r[4] for r in children.values())
+                row=[f'{name} ({len(children)})',0,user,cpu,rss,'',0,'']
+            if ident not in self.buckets:
+                self.buckets[ident]=(m.append(self.groups[category],row+[icon]),{})
+            parent,items=self.buckets[ident]
+            update(parent,row)
+            leaves=children if len(children)>1 else {}
+            for key in items.keys()-leaves.keys():
+                m.remove(items.pop(key))
+            for key,child in leaves.items():
+                if key in items:update(items[key],child)
+                else:items[key]=m.append(parent,child+[icon])
         for i,title in enumerate(['Приложения','Фоновые процессы']):
             m.set_value(self.groups[i],0,f'{title} ({counts[i]})')
-        if desired and not getattr(self,'expanded',False):
-            v.expand_all()
-            self.expanded=True
+            if counts[i] and i not in getattr(self,'opened',set()):
+                v.expand_row(m.get_path(self.groups[i]),False)
+                self.opened=getattr(self,'opened',set())|{i}
 
     def performance(self):
         pane=box()
@@ -397,7 +418,10 @@ class Window(G.ApplicationWindow):
         if it is None:return self.status.set_text('Выберите строку')
         row=list(m[it])
         proc=self.index==0
-        if proc and not row[1]:return
+        if proc and not row[1]:
+            self.tables[0][0].expand_row(m.get_path(it),False)
+            self.status.set_text('Выберите отдельный процесс внутри группы')
+            return
         target=row[0]+(f' (PID {row[1]})' if proc else '')
         dialog=G.MessageDialog(transient_for=self,modal=True,buttons=G.ButtonsType.OK_CANCEL,text=f'{label} — {target}?')
         ok=dialog.run()==G.ResponseType.OK
